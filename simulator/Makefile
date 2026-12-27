@@ -1,0 +1,50 @@
+# Runs the firmware on a PC, see README.md
+#
+#   make          builds the simulator and runs all tests
+#   make random   random messages, key presses and commands, another run with SEED=2
+
+SRC = ../src
+BUILD = build
+SEED ?= 1
+ROUNDS ?= 5000
+
+FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
+	legacyctrl ngctrl pong resource util xbm util/crc
+SIMULATOR = hardware sim tests random
+
+CFLAGS = -std=gnu17 -g -O1
+INCLUDES = -Istub -I. -I$(SRC) -I../CH5xx_ble_firmware_library/BLE
+VERSIONS = -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
+HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h)
+
+FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
+OBJECTS = $(FIRMWARE_OBJECTS) $(SIMULATOR:%=$(BUILD)/%.o)
+PROGRAMS = $(BUILD)/sim $(BUILD)/sim-guard
+
+test: $(PROGRAMS)
+	$(BUILD)/sim
+	$(BUILD)/sim-guard
+
+random: $(PROGRAMS)
+	$(BUILD)/sim random $(ROUNDS) $(SEED)
+	$(BUILD)/sim-guard random $(ROUNDS) $(SEED)
+
+# The heap of the badge, and one that finds mistakes
+$(BUILD)/sim: $(OBJECTS) $(BUILD)/heap_badge.o
+	$(CC) -o $@ $^
+$(BUILD)/sim-guard: $(OBJECTS) $(BUILD)/heap_guard.o
+	$(CC) -o $@ $^
+
+# The firmware is written for a 32 bit chip, its warnings on a PC say nothing
+$(BUILD)/firmware/%.o: $(SRC)/%.c $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -w -fpermissive $(INCLUDES) $(VERSIONS) -include stub/firmware.h -c -o $@ $<
+
+$(BUILD)/%.o: %.c $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) -Wall -fpermissive $(INCLUDES) $(VERSIONS) -c -o $@ $<
+
+clean:
+	rm -r $(BUILD)
+
+.PHONY: test random clean
