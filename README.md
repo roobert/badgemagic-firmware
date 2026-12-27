@@ -1,5 +1,7 @@
 # badgemagic-firmware
 
+> **This is a fork for LED badges with the board `B1144C_260404`** (USB-C, two keys). KEY1 and all 44 columns work on it, and a new message shows up over Bluetooth at any time without a key press. Everything about that is in **[B1144C.md](B1144C.md)**. Below is the README of the [original project](https://github.com/fossasia/badgemagic-firmware).
+
 Hardware details and information to build an open firmware for Bluetooth LED badges, compatible with [Badge Magic app](https://github.com/fossasia/badgemagic-app)
 
 ## Supported Hardware

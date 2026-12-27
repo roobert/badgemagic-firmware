@@ -1,0 +1,4 @@
+# Lets the logged in user flash the badge without root. Copy it to /etc/udev/rules.d/
+# and run "udevadm control --reload" as root. These are the IDs of the WCH bootloader.
+SUBSYSTEM=="usb", ATTR{idVendor}=="4348", ATTR{idProduct}=="55e0", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a86", ATTR{idProduct}=="55e0", TAG+="uaccess"
