@@ -158,6 +158,11 @@ static void on_flap(void)
     bird_vel = -FLAP_STRENGTH;
 }
 
+void flappy_stop(void)
+{
+    tmos_stop_task(flappy_taskid, EVT_GAME_TICK);
+}
+
 void flappy_init(void)
 {
     flappy_taskid = TMOS_ProcessEventRegister(flappy_task);

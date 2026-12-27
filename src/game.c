@@ -221,6 +221,11 @@ static void game_exit(void)
     return_to_menu();
 }
 
+void game_stop(void)
+{
+    tmos_stop_task(game_taskid, GAME_TICK);
+}
+
 void game_init(void)
 {
     game_taskid = TMOS_ProcessEventRegister(game_task);

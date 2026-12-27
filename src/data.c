@@ -29,28 +29,6 @@ void data_get_header(data_legacy_t *buf)
 	EEPROM_READ(0, buf, LEGACY_HEADER_SIZE);
 }
 
-uint16_t data_flash2newmem(uint8_t **chunk, uint32_t n)
-{
-	data_legacy_t header;
-	data_get_header(&header);
-
-	if (memcmp(header.header, "wang", 5))
-		return 0;
-
-	uint16_t size = bswap16(header.sizes[n]) * LED_ROWS;
-	if (size == 0)
-		return 0;
-
-	uint16_t offs = LEGACY_HEADER_SIZE
-		+ bigendian16_sum(header.sizes, n) * LED_ROWS;
-
-	*chunk = malloc(size);
-	if (*chunk == NULL)
-		return 0;
-	EEPROM_READ(offs, *chunk, size);
-	return size;
-}
-
 static void __chunk2buffer(uint16_t *bm, uint8_t *chunk, int col) 
 {
 	uint16_t tmpbm[8] = {0};
@@ -64,54 +42,33 @@ static void __chunk2buffer(uint16_t *bm, uint8_t *chunk, int col)
 	}
 }
 
-void chunk2buffer(uint8_t *chunk, uint16_t size, uint16_t *buf)
-{
-	for (int i=0; i<size/11; i++) {
-		__chunk2buffer(buf, &chunk[i*11], 8 * i);
-	}
-}
-
-void chunk2bm(uint8_t *chunk, uint16_t size, bm_t *bm)
-{
-	chunk2buffer(chunk, size, bm->buf);
-}
-
-bm_t *chunk2newbm(uint8_t *chunk, uint16_t size)
-{
-	bm_t *bm = bm_new((size*8)/11);
-	chunk2bm(chunk, size, bm);
-	return bm;
-}
-
 bm_t *flash2newbm(uint32_t n)
 {
 	data_legacy_t header;
 	data_get_header(&header);
-
 	if (memcmp(header.header, "wang", 5))
 		return NULL;
 
-	// Each chunk is LED_ROWS bytes and holds 8 columns
 	uint32_t chunks = bswap16(header.sizes[n]);
-	if (chunks == 0 || chunks * 8 > UINT16_MAX)
+	if (chunks > LEGACY_MAX_CHUNKS)
+		return NULL;
+
+	bm_t *bm = bm_new(chunks * 8);
+	if (!bm)
 		return NULL;
 
 	uint32_t offs = LEGACY_HEADER_SIZE
 		+ bigendian16_sum(header.sizes, n) * LED_ROWS;
 
-	// NULL when the bitmap does not fit in RAM: skip it instead of crashing
-	bm_t *bm = bm_new(chunks * 8);
-	if (bm == NULL)
-		return NULL;
-
-	// Convert straight from flash, a few chunks at a time, so that no second
-	// copy of the whole bitmap is needed in RAM.
-	__attribute__((aligned(4))) uint8_t buf[8 * LED_ROWS];
-	for (uint32_t i = 0; i < chunks; i += 8) {
-		uint32_t cnt = (chunks - i < 8) ? chunks - i : 8;
-		EEPROM_READ(offs + i * LED_ROWS, buf, cnt * LED_ROWS);
-		for (uint32_t k = 0; k < cnt; k++)
-			__chunk2buffer(bm->buf, &buf[k * LED_ROWS], 8 * (i + k));
+	// 8 chunks at a time, EEPROM_READ needs a buffer aligned to 4 bytes
+	uint32_t raw[8 * LED_ROWS / 4];
+	for (uint32_t i = 0; i < chunks; i++) {
+		if (i % 8 == 0) {
+			uint32_t left = chunks - i;
+			EEPROM_READ(offs + i * LED_ROWS, raw,
+					(left > 8 ? 8 : left) * LED_ROWS);
+		}
+		__chunk2buffer(bm->buf, (uint8_t *)raw + i % 8 * LED_ROWS, i * 8);
 	}
 
 	bm->is_flash = (header.flash & (1 << n)) != 0;

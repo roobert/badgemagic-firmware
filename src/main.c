@@ -23,75 +23,9 @@
 
 #include "ble/setup.h"
 #include "ble/profile.h"
-#ifdef OTA_ENABLED
-#include "ble/ota.h"
-#endif
 
 #include "usb/usb.h"
 #include "legacyctrl.h"
-
-#ifdef OTA_ENABLED
-// Image validity marker — IAP checks this to confirm valid firmware
-const uint32_t Address = 0xFFFFFFFF;
-__attribute__((aligned(4))) uint32_t Image_Flag __attribute__((section(".ImageFlag"))) = (uint32_t)&Address;
-
-// Current image slot tracker
-unsigned char CurrImageFlag = 0xff;
-
-// Whether ota_confirm_boot() has run this session, to avoid duplicate writes
-static uint8_t ota_confirmed = 0;
-static uint8_t ota_display_active = 0;
-
-static void ReadImageFlag(void)
-{
-	OTADataFlashInfo_t p_image_flash;
-	EEPROM_READ(OTA_DATAFLASH_ADD, &p_image_flash, 4);
-	CurrImageFlag = p_image_flash.ImageFlag;
-	if((CurrImageFlag != IMAGE_A_FLAG) && (CurrImageFlag != IMAGE_B_FLAG))
-		CurrImageFlag = IMAGE_A_FLAG;
-}
-
-/*********************************************************************
- * @fn      ota_confirm_boot
- *
- * @brief   Marks the current boot as confirmed-good, per the direct-xip
- *          revert scheme (see src/ble/ota.h, modeled after MCUboot's
- *          revert mechanism: docs.mcuboot.com/design.html#direct-xip-ram-load-revert).
- *
- *          IAP sets BootPending before jumping into this slot. If APP
- *          never reaches this call before the next reset, IAP treats
- *          the previous boot as failed and reverts to the other slot.
- *
- *          Only writes to flash if not already confirmed, to avoid
- *          unnecessary EEPROM wear on every boot.
- *
- * @return  none
- *********************************************************************/
-static void ota_confirm_boot(void)
-{
-	OTADataFlashInfo_t info;
-	EEPROM_READ(OTA_DATAFLASH_ADD, (uint32_t *)&info, sizeof(info));
-
-	if (info.BootOK == BOOT_MARK_CONFIRMED) {
-		return; // already confirmed, nothing to do
-	}
-
-	uint8_t r_st, e_st, w_st;
-	uint8_t block_buf[16];
-
-	r_st = EEPROM_READ(OTA_DATAFLASH_ADD, (uint32_t *)&block_buf[0], 4);
-	e_st = EEPROM_ERASE(OTA_DATAFLASH_ADD, EEPROM_PAGE_SIZE);
-
-	info.BootOK      = BOOT_MARK_CONFIRMED;
-	info.BootPending = BOOT_MARK_UNCONFIRMED; // clear pending flag too
-
-	tmos_memcpy(block_buf, &info, sizeof(info));
-	w_st = EEPROM_WRITE(OTA_DATAFLASH_ADD, (uint32_t *)&block_buf[0], 4);
-
-	PRINT("ota_confirm_boot: flag=%02x ok=%02x r=%02x e=%02x w=%02x\n",
-		info.ImageFlag, info.BootOK, r_st, e_st, w_st);
-}
-#endif // OTA_ENABLED
 
 #define NEXT_STATE(v, min, max) \
 				(v)++; \
@@ -100,33 +34,36 @@ static void ota_confirm_boot(void)
 
 enum MODES {
 	MENU = 0,
-	NORMAL,
-	DOWNLOAD,
-	CLOCK,
+    NORMAL,
+    DOWNLOAD,
+    CLOCK,
 	GAME,
 	POWER_OFF,
-	MODES_COUNT,
+    MODES_COUNT,
 };
 
 static int menu_cursor=0;
-#define MENU_ITEMS_COUNT 5
+#define MENU_ITEMS_COUNT 6
 static const char *menu_labels[] = {
 	"ANIMATION",
 	"BT-PAIRING",
 	"CLOCK MODE",
 	"GAMES",
+	"SECURITY",
 	"OFF"
 };
 #define MENU_IDX_ANIMATION 0
 #define MENU_IDX_BLE       1
 #define MENU_IDX_CLOCK     2
 #define MENU_IDX_GAMES     3
-#define MENU_IDX_OFF       4
+#define MENU_IDX_SECURITY  4
+#define MENU_IDX_OFF       5
 
 #define ANI_BASE_SPEED_T      (200000) // uS
 #define ANI_MARQUE_SPEED_T    (100000) // uS
 #define ANI_FLASH_SPEED_T     (500000) // uS
 #define SCAN_BOOTLD_BTN_SPEED_T         (200000) // uS
+#define MENU_IDLE_T           (10000000) // uS
 #define ANI_SPEED_STRATEGY(speed_level) \
 				(ANI_BASE_SPEED_T - ((speed_level) \
 				* ANI_BASE_SPEED_T / 8))
@@ -139,19 +76,17 @@ static const char *menu_labels[] = {
 #define CLOCK_TICK          (1 << 5)
 #define STOPWATCH_TICK  	(1 << 6)
 #define BLE_OFF_DONE 		(1 << 7)
+#define MENU_IDLE           (1 << 8)
 
 typedef enum {
-	SW_STOPPED,
-	SW_RUNNING,
+    SW_STOPPED,
+    SW_RUNNING,
 } sw_state_t;
 
 static sw_state_t sw_state = SW_STOPPED;
 static uint32_t sw_centiseconds = 0;
 
 static tmosTaskID common_taskid = INVALID_TASK_ID ;
-
-// Set when power-off waits for the boot key to be released
-static uint8_t poweroff_pending;
 
 volatile uint16_t fb[LED_COLS] = {0};
 volatile int mode, is_play_sequentially = 1;
@@ -160,6 +95,9 @@ static int clock_active = 0;
 __HIGH_CODE
 
 static void mode_setup_normal();
+static void enter_animation_mode();
+static void menu_idle_start();
+static void menu_idle_stop();
 static void disp_clock();
 static void disp_menu();
 static void menu_up();
@@ -194,25 +132,21 @@ void play_splash(xbm_t *xbm, int col, int row, int spT)
 	}
 }
 
-// Shown when no stored bitmap can be loaded. Static, so it is always there.
-static uint16_t blank_cols[LED_COLS];
-
 void load_bmlist()
 {
 	data_legacy_t header;
 	data_get_header(&header);
 	if (memcmp(header.header, "wang", 5))
-		return; // no bitmap stored in flash
+		return; // There is no bitmap stored in flash
+	if (bigendian16_sum(header.sizes, 8) > LEGACY_MAX_CHUNKS)
+		return; // Would not fit into RAM
 
 	bm_t *curr_bm = bmlist_current();
 	int loaded = 0;
 
-	// Give the memory of the current bitmap back before loading. Otherwise a
-	// bitmap that fits on its own does not fit next to the one it replaces.
-	// Nothing reads the list while this function runs.
-	if (curr_bm->buf != blank_cols)
-		free(curr_bm->buf);
-	curr_bm->buf = NULL;
+	// Nothing is drawn while this runs, so the new bitmaps can take the place of
+	// the old ones
+	bm_ram_reset();
 
 	for (int i=0; i<8; i++) {
 		bm_t *bm = flash2newbm(i);
@@ -221,21 +155,15 @@ void load_bmlist()
 		bmlist_append(bm);
 		loaded++;
 	}
-
-	if (!loaded) {
-		// Nothing stored, or nothing that fits in RAM. Keep the current
-		// entry with a blank bitmap, so that the list never becomes empty.
-		curr_bm->buf = blank_cols;
-		curr_bm->width = LED_COLS;
-		curr_bm->modes = 0;
-		curr_bm->is_flash = 0;
-		curr_bm->is_marquee = 0;
-		curr_bm->anim_step = 0;
-		return;
+	if (loaded == 0) {
+		bm_t *blank = bm_new(LED_COLS); // an empty message clears the display
+		if (!blank)
+			return;
+		bmlist_append(blank);
 	}
 	bmlist_gonext();
 
-	bmlist_drop(curr_bm); // its buffer is already released
+	bmlist_drop(curr_bm);
 }
 
 static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
@@ -296,13 +224,18 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 	}
 
 	if (events & SCAN_BOOTLD_BTN) {
-		static uint32_t hold;
-		hold = isBootKeyPressed() ? hold + 1 : 0;
-		if (hold > 10) {
+		// Survives the reset. Still set with the key held all along means that
+		// the first way did not lead into the bootloader
+		static __attribute__((section(".noinit"))) uint32_t tried;
+		if (!btn_held(KEY2))
+			tried = 0;
+		if (btn_held(KEY2) > 2200) {
+			if (tried != 0xB0071DAD) {
+				tried = 0xB0071DAD;
+				reset_to_bootloader();
+			}
+			tried = 0;
 			reset_jump();
-		}
-		if (poweroff_pending && hold == 0) {
-			poweroff();
 		}
 
 		return events ^ SCAN_BOOTLD_BTN;
@@ -327,7 +260,7 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 
 		return events ^ BLE_NEXT_STEP;
 	}
-
+	
 	if (events & CLOCK_TICK) {
 		disp_clock();
 		return events ^ CLOCK_TICK;
@@ -339,9 +272,18 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 		return events ^ STOPWATCH_TICK;
 	}
 
+	if (events & MENU_IDLE) {
+		enter_animation_mode();
+		return events ^ MENU_IDLE;
+	}
+
 	if (events & BLE_OFF_DONE) {
-		ble_disable_advertise();
-		return_to_menu();
+		if (badge_cfg.ble_always_on) {
+			enter_animation_mode();
+		} else {
+			ble_disable_advertise();
+			return_to_menu();
+		}
 		return events ^ BLE_OFF_DONE;
 	}
 
@@ -376,6 +318,27 @@ static void spawn_tasks()
 	tmos_start_task(common_taskid, ANI_NEXT_STEP, 500000 / 625);
 }
 
+/* Always-on display: nobody may be there to close the menu, so go back to the
+ * messages by itself. Every key press redraws the menu and restarts this. */
+static void menu_idle_stop()
+{
+	tmos_stop_task(common_taskid, MENU_IDLE);
+}
+
+static void menu_idle_start()
+{
+	menu_idle_stop();
+	if (badge_cfg.ble_always_on)
+		tmos_start_task(common_taskid, MENU_IDLE, MENU_IDLE_T / 625);
+}
+
+static void games_stop()
+{
+	game_stop();
+	flappy_stop();
+	pong_stop();
+}
+
 static void start_ble_animation()
 {
 	tmos_stop_task(common_taskid, ANI_NEXT_STEP);
@@ -397,7 +360,7 @@ static void start_normal_animation()
 static void resume_from_streaming()
 {
 	if (badge_cfg.ble_always_on) {
-		start_normal_animation();
+		enter_animation_mode();
 	} else {
 		start_ble_animation();
 	}
@@ -417,6 +380,8 @@ int streaming_enabled;
 uint8_t streaming_setting(uint8_t *params, uint16_t len)
 {
 	if (params[0] == 0x00) { // enter streaming mode
+		menu_idle_stop();
+		games_stop();
 		stop_all_animation();
 		streaming_enabled = 1;
 	} else if (params[0] == 0x01) { // return to normal mode
@@ -436,6 +401,7 @@ uint8_t stream_bitmap(uint8_t *params, uint16_t len)
 	return 0;
 }
 
+#ifdef DEBUG
 static void debug_init()
 {
 	GPIOA_SetBits(GPIO_Pin_9);
@@ -444,6 +410,7 @@ static void debug_init()
 	UART1_DefInit();
 	UART1_BaudRateCfg(921600);
 }
+#endif
 
 static void disp_bat_stt(int bat_percent, int col, int row)
 {
@@ -479,19 +446,19 @@ static void fb_puts(char *s, int len, int col, int row)
 
 static void fb_putchar_small(char c, int col, int row)
 {
-	for (int i = 0; i < 4; i++) {
-		if (col + i >= LED_COLS) break;
-		fb[col + i] = (fb[col + i] & ~(0x1f << row)) | (font3x5[c - ' '][i] << row);
-	}
+    for (int i = 0; i < 4; i++) {
+        if (col + i >= LED_COLS) break;
+        fb[col + i] = (fb[col + i] & ~(0x1f << row)) | (font3x5[c - ' '][i] << row);
+    }
 }
 
 static void fb_puts_small(char *s, int len, int col, int row)
 {
-	while (*s && len--) {
-		fb_putchar_small(*s, col, row);
-		col += 4;
-		s++;
-	}
+    while (*s && len--) {
+        fb_putchar_small(*s, col, row);
+        col += 4;
+        s++;
+    }
 }
 
 static void disp_auth_code(uint16_t code)
@@ -506,79 +473,68 @@ static void disp_auth_code(uint16_t code)
 	fb_puts(buf, 4, 8, 2);   // centered on 44-col display, row 2
 }
 
-#ifdef OTA_ENABLED
-void disp_ota_progress(uint8_t percent)
+// The BLE stack runs on the RTC, setting it drops the connection. So the RTC is
+// left alone and the time of day is kept as an offset to it.
+static uint32_t clock_offset;
+
+static uint32_t rtc_seconds()
 {
-	if (!ota_display_active) {
-		stop_all_animation();
-		ota_display_active = 1;
-	}
-	if (percent > 100) percent = 100;
-
-	memset((void *)fb, 0, sizeof(fb));
-	fb_puts_small("UPDATING", 8, 6, 0);
-
-	char buf[5];
-	int len = 0;
-	if (percent >= 100) { buf[len++]='1'; buf[len++]='0'; buf[len++]='0'; }
-	else if (percent >= 10) { buf[len++]='0'+(percent/10); buf[len++]='0'+(percent%10); }
-	else { buf[len++]='0'+percent; }
-	buf[len++] = '%'; buf[len] = '\0';
-	fb_puts_small(buf, len, (LED_COLS - len * 4) / 2, 6);
+    uint16_t year, month, day, hour, minute, second;
+    RTC_GetTime(&year, &month, &day, &hour, &minute, &second);
+    return hour * 3600UL + minute * 60UL + second;
 }
 
-void disp_ota_cancel(void)
+void clock_sync(uint8_t hour, uint8_t minute, uint8_t second)
 {
-	if (!ota_display_active) return;
-	ota_display_active = 0;
-	return_to_menu();
+    uint32_t now = (hour * 3600UL + minute * 60UL + second) % 86400;
+    clock_offset = (now + 86400 - rtc_seconds()) % 86400;
 }
-#endif // OTA_ENABLED
 
 static void disp_clock()
 {
-	uint16_t year, month, day, hour, minute, second;
-	RTC_GetTime(&year, &month, &day, &hour, &minute, &second);
-	memset(fb, 0, sizeof(fb));
+    uint32_t t = (rtc_seconds() + clock_offset) % 86400;
+    uint16_t hour = t / 3600, minute = t % 3600 / 60;
+    memset(fb, 0, sizeof(fb));
 
-	char buf[6];
-	buf[0] = '0' + hour / 10;
-	buf[1] = '0' + hour % 10;
-	buf[2] = ':';
-	buf[3] = '0' + minute / 10;
-	buf[4] = '0' + minute % 10;
-	buf[5] = '\0';
+    char buf[6];
+    buf[0] = '0' + hour / 10;
+    buf[1] = '0' + hour % 10;
+    buf[2] = ':';
+    buf[3] = '0' + minute / 10;
+    buf[4] = '0' + minute % 10;
+    buf[5] = '\0';
 
-	fb_puts(buf, 5, 2, 2);
+    fb_puts(buf, 5, 2, 2);
 }
 
 static void disp_menu()
 {
-	memset(fb, 0, sizeof(fb));
+    memset(fb, 0, sizeof(fb));
 
-	int page = menu_cursor / 2;
-	int item0 = page * 2;
-	int item1 = page * 2 + 1;
+    int page = menu_cursor / 2;
+    int item0 = page * 2;
+    int item1 = page * 2 + 1;
 
-	// top item
-	if (menu_cursor == item0)
-		fb_putchar_small('>', 0, 0);
-	fb_puts_small((char *)menu_labels[item0],
-				  strlen(menu_labels[item0]), 4, 0);
+    // top item
+    if (menu_cursor == item0)
+        fb_putchar_small('>', 0, 0);
+    fb_puts_small((char *)menu_labels[item0],
+                  strlen(menu_labels[item0]), 4, 0);
 
-	// bottom item
-	if (item1 < MENU_ITEMS_COUNT) {
-		if (menu_cursor == item1)
-			fb_putchar_small('>', 0, 6);
-		fb_puts_small((char *)menu_labels[item1],
-					  strlen(menu_labels[item1]), 4, 6);
-	}
+    // bottom item
+    if (item1 < MENU_ITEMS_COUNT) {
+        if (menu_cursor == item1)
+            fb_putchar_small('>', 0, 6);
+        fb_puts_small((char *)menu_labels[item1],
+                      strlen(menu_labels[item1]), 4, 6);
+    }
+    menu_idle_start();
 }
 
 static void menu_up(){
 	menu_cursor--;
-	if (menu_cursor < 0) menu_cursor = MENU_ITEMS_COUNT - 1;
-	disp_menu();
+    if (menu_cursor < 0) menu_cursor = MENU_ITEMS_COUNT - 1;
+    disp_menu();
 }
 
 static void menu_down(){
@@ -588,19 +544,22 @@ static void menu_down(){
 }
 
 static void menu_select(){
-	switch (menu_cursor) {
-		case MENU_IDX_ANIMATION:
-			mode = NORMAL;
-			btn_onOnePress(KEY1, NULL);
-			btn_onOnePress(KEY2, bm_transition);
-			mode_setup_normal();
-			break;
-		case MENU_IDX_BLE:
+    switch (menu_cursor) {
+        case MENU_IDX_ANIMATION:
+            mode = NORMAL;
+            btn_onOnePress(KEY1, NULL);
+            btn_onOnePress(KEY2, bm_transition);
+            mode_setup_normal();
+            break;
+        case MENU_IDX_BLE:
 			mode = DOWNLOAD;
+			menu_idle_start();
+			btn_onOnePress(KEY1, NULL);
 			btn_onOnePress(KEY2, NULL);
 			btn_onLongPress(KEY1, NULL);
 			btn_onLongPress(KEY2, return_to_menu);
 			if (badge_cfg.ble_security) {
+				menu_idle_stop(); // the PIN has to be typed in first
 				uint16_t auth_code = tmos_rand() % 10000;
 				legacy_set_auth_code(auth_code);
 				ble_enable_advertise();
@@ -620,70 +579,73 @@ static void menu_select(){
 		#endif
 			}
 			break;
-		case MENU_IDX_CLOCK:
-			enter_clock_submenu();
-			break;
-		case MENU_IDX_GAMES:
-			enter_games_submenu();
-			break;
-		/*case MENU_IDX_SECURITY:
-			enter_security_submenu();
-			break; */
-		case MENU_IDX_OFF:
-			mode = POWER_OFF;
-			// When OFF is selected with the boot key, wait for its release:
-			// a longer hold enters the bootloader instead.
-			if (isBootKeyPressed())
-				poweroff_pending = 1;
-			else
-				poweroff();
-			break;
-	}
+        case MENU_IDX_CLOCK:
+            enter_clock_submenu();
+            break;
+        case MENU_IDX_GAMES:
+            enter_games_submenu();
+            break;
+        case MENU_IDX_SECURITY:
+            enter_security_submenu();
+            break;
+        case MENU_IDX_OFF:
+            mode = POWER_OFF;
+            menu_idle_stop();
+            stop_all_animation(); // blank the display right away
+            // Both keys switch the badge on again, so shutting down while one is
+            // held lets its bounce on release do just that. The pin of KEY1 was
+            // found by the firmware, do not rely on it being released
+            for (int i = 0; isPressed(KEY2) || (isPressed(KEY1) && i < 500); i++)
+                DelayMs(10);
+            DelayMs(50);
+            poweroff();
+            break;
+    }
 }
 
 static void disp_stopwatch()
 {
-	uint32_t cs = sw_centiseconds;
-	uint32_t minutes = cs / 6000;
-	uint32_t seconds = (cs % 6000) / 100;
-	uint32_t centis  = cs % 100;
+    uint32_t cs = sw_centiseconds;
+    uint32_t minutes = cs / 6000;
+    uint32_t seconds = (cs % 6000) / 100;
+    uint32_t centis  = cs % 100;
 
-	char buf[8];
-	buf[0] = '0' + minutes % 10;  // M:SS:cs - to be able to fit it on the badge at the usual font size 5x7
-	buf[1] = ':';
-	buf[2] = '0' + seconds / 10;
-	buf[3] = '0' + seconds % 10;
-	buf[4] = ':';
-	buf[5] = '0' + centis / 10;
-	buf[6] = '0' + centis % 10;
-	buf[7] = '\0';
+    char buf[8];
+    buf[0] = '0' + minutes % 10;  // M:SS:cs - to be able to fit it on the badge at the usual font size 5x7
+    buf[1] = ':';
+    buf[2] = '0' + seconds / 10;
+    buf[3] = '0' + seconds % 10;
+    buf[4] = ':';
+    buf[5] = '0' + centis / 10;
+    buf[6] = '0' + centis % 10;
+    buf[7] = '\0';
 
-	memset(fb, 0, sizeof(fb));
-	fb_puts(buf, 7, 2, 2);
+    memset(fb, 0, sizeof(fb));
+    fb_puts(buf, 7, 2, 2);  
 }
 
 static void sw_startstop()
 {
-	if (sw_state == SW_STOPPED) {
-		sw_state = SW_RUNNING;
-		tmos_start_reload_task(common_taskid, STOPWATCH_TICK, 10000 / 625);
-	} else {
-		sw_state = SW_STOPPED;
-		tmos_stop_task(common_taskid, STOPWATCH_TICK);
-	}
+    if (sw_state == SW_STOPPED) {
+        sw_state = SW_RUNNING;
+        tmos_start_reload_task(common_taskid, STOPWATCH_TICK, 10000 / 625);
+    } else {
+        sw_state = SW_STOPPED;
+        tmos_stop_task(common_taskid, STOPWATCH_TICK);
+    }
 }
 
 static void sw_reset()
 {
-	sw_centiseconds = 0;
-	disp_stopwatch();
+    sw_centiseconds = 0;
+    disp_stopwatch();
 }
 
 static void sw_back()
 {
-	sw_state = SW_STOPPED;
-	tmos_stop_task(common_taskid, STOPWATCH_TICK);
-	enter_clock_submenu();
+    sw_state = SW_STOPPED;
+    tmos_stop_task(common_taskid, STOPWATCH_TICK);
+    enter_clock_submenu();
 }
 
 // Clock submenu: 0 = Time, 1 = Stopwatch
@@ -691,119 +653,122 @@ static int clock_submenu_sel = 0;
 
 static void disp_clock_submenu()
 {
-	memset(fb, 0, sizeof(fb));
-	if (clock_submenu_sel == 0)
-		fb_putchar_small('>', 0, 0);
-	else
-		fb_putchar_small('>', 0, 6);
+    memset(fb, 0, sizeof(fb));
+    if (clock_submenu_sel == 0)
+        fb_putchar_small('>', 0, 0);
+    else
+        fb_putchar_small('>', 0, 6);
 
-	fb_puts_small("TIME", 4, 4, 0);
-	fb_puts_small("STOPWATCH", 9, 4, 6);
+    fb_puts_small("TIME", 4, 4, 0);
+    fb_puts_small("STOPWATCH", 9, 4, 6);
+    menu_idle_start();
 }
 
 static void clock_submenu_nav()
 {
-	clock_submenu_sel ^= 1;
-	disp_clock_submenu();
+    clock_submenu_sel ^= 1;
+    disp_clock_submenu();
 }
 
 static void clock_submenu_select()
 {
-	if (clock_submenu_sel == 0) {
-		// Enter Time mode
-		clock_active = 1;
-		tmos_start_reload_task(common_taskid, CLOCK_TICK, 1000000 / 625);
-		btn_onOnePress(KEY1, NULL);
-		btn_onOnePress(KEY2, NULL);
+    menu_idle_stop();
+    if (clock_submenu_sel == 0) {
+        // Enter Time mode
+        clock_active = 1;
+        tmos_start_reload_task(common_taskid, CLOCK_TICK, 1000000 / 625);
+        btn_onOnePress(KEY1, NULL);
+        btn_onOnePress(KEY2, NULL);
 		btn_onLongPress(KEY1, NULL);
-		btn_onLongPress(KEY2, enter_clock_submenu);
-	} else {
-		// Enter Stopwatch mode
-		sw_state = SW_STOPPED;
-		sw_centiseconds = 0;
-		disp_stopwatch();
-		btn_onOnePress(KEY1, sw_startstop);
-		btn_onOnePress(KEY2, sw_reset);
+        btn_onLongPress(KEY2, enter_clock_submenu);
+    } else {
+        // Enter Stopwatch mode
+        sw_state = SW_STOPPED;
+        sw_centiseconds = 0;
+        disp_stopwatch();
+        btn_onOnePress(KEY1, sw_startstop);
+        btn_onOnePress(KEY2, sw_reset);
 		btn_onLongPress(KEY1, NULL);
-		btn_onLongPress(KEY2, sw_back);
-	}
+        btn_onLongPress(KEY2, sw_back);
+    }
 }
 
-static int security_submenu_sel = 0;  // 0 = ENABLE, 1 = DISABLE
+static int security_submenu_sel = 0;  // 0 = ENABLE, 1 = DISABLE 
 
 static void disp_security_submenu()
 {
-	memset(fb, 0, sizeof(fb));
-	if (security_submenu_sel == 0)
-		fb_putchar_small('>', 0, 0);
-	else
-		fb_putchar_small('>', 0, 6);
+    memset(fb, 0, sizeof(fb));
+    if (security_submenu_sel == 0)
+        fb_putchar_small('>', 0, 0);
+    else
+        fb_putchar_small('>', 0, 6);
 
-	fb_puts_small("ENABLE", 6, 4, 0);
-	fb_puts_small("DISABLE", 7, 4, 6);
+    fb_puts_small("ENABLE", 6, 4, 0);
+    fb_puts_small("DISABLE", 7, 4, 6);
+    menu_idle_start();
 }
 
 static void security_submenu_nav()
 {
-	security_submenu_sel ^= 1;
-	disp_security_submenu();
+    security_submenu_sel ^= 1;
+    disp_security_submenu();
 }
 
 static void security_submenu_select()
 {
-	badge_cfg.ble_security = (security_submenu_sel == 0) ? 1 : 0;
-	cfg_writeflash_def(&badge_cfg);
-	return_to_menu();
+    badge_cfg.ble_security = (security_submenu_sel == 0) ? 1 : 0;
+    cfg_writeflash_def(&badge_cfg);
+    return_to_menu();
 }
 
 static void bt_pairing_bypass()
 {
-	legacy_bypass_auth();       // skip auth for this session
+    legacy_bypass_auth();       // skip auth for this session
 #if HW_KEY_COUNT == 4
-	auxbtn_onOnePress(KEY4, return_to_menu);  // restore KEY4 to normal
+    auxbtn_onOnePress(KEY4, return_to_menu);  // restore KEY4 to normal
 #else
-	btn_onLongPress(KEY1, return_to_menu);    // restore KEY1 long-press to normal
+    btn_onLongPress(KEY1, return_to_menu);    // restore KEY1 long-press to normal
 #endif
-	start_ble_animation();      // drop PIN display, show BT animation
+    start_ble_animation();      // drop PIN display, show BT animation
 }
 
 static void enter_security_submenu()
 {
-	stop_all_animation();
-	// cursor starts on current state
-	security_submenu_sel = badge_cfg.ble_security ? 0 : 1;
-	btn_onOnePress(KEY1, security_submenu_nav);   // navigate up/down
-	btn_onOnePress(KEY2, security_submenu_nav);   // navigate up/down
+    stop_all_animation();
+    // cursor starts on current state
+    security_submenu_sel = badge_cfg.ble_security ? 0 : 1;
+    btn_onOnePress(KEY1, security_submenu_nav);   // navigate up/down
+    btn_onOnePress(KEY2, security_submenu_nav);   // navigate up/down
 #if HW_KEY_COUNT == 4
-	auxbtn_onOnePress(KEY3, security_submenu_select);  // confirm
-	auxbtn_onOnePress(KEY4, return_to_menu);           // cancel
+    auxbtn_onOnePress(KEY3, security_submenu_select);  // confirm
+    auxbtn_onOnePress(KEY4, return_to_menu);           // cancel
 #else
-	btn_onLongPress(KEY1, security_submenu_select);    // confirm
-	btn_onLongPress(KEY2, return_to_menu);              // cancel
+    btn_onLongPress(KEY1, security_submenu_select);    // confirm
+    btn_onLongPress(KEY2, badge_cfg.ble_always_on ? security_submenu_select : return_to_menu);
 #endif
-	disp_security_submenu();
+    disp_security_submenu();
 }
 
 static void enter_clock_submenu()
 {
-	clock_active = 0;
-	tmos_stop_task(common_taskid, CLOCK_TICK);
-	stop_all_animation();
-	clock_submenu_sel = 0;
+    clock_active = 0;
+    tmos_stop_task(common_taskid, CLOCK_TICK);
+    stop_all_animation();
+    clock_submenu_sel = 0;
 
-	btn_onOnePress(KEY1, clock_submenu_nav);
-	btn_onOnePress(KEY2, clock_submenu_nav);
+    btn_onOnePress(KEY1, clock_submenu_nav);
+    btn_onOnePress(KEY2, clock_submenu_nav);
 #if HW_KEY_COUNT == 4
 	btn_onLongPress(KEY1, NULL);
-	btn_onLongPress(KEY2, NULL);
-	auxbtn_onOnePress(KEY3, clock_submenu_select);
-	auxbtn_onOnePress(KEY4, return_to_menu);
+    btn_onLongPress(KEY2, NULL);
+    auxbtn_onOnePress(KEY3, clock_submenu_select);
+    auxbtn_onOnePress(KEY4, return_to_menu);
 #else
-	btn_onLongPress(KEY1, clock_submenu_select);
-	btn_onLongPress(KEY2, return_to_menu);
+    btn_onLongPress(KEY1, clock_submenu_select);
+    btn_onLongPress(KEY2, badge_cfg.ble_always_on ? clock_submenu_select : return_to_menu);
 #endif
 
-	disp_clock_submenu();
+    disp_clock_submenu();
 }
 
 // Games submenu: 0 = Snake, 1 = Flappy, 2 = Pong
@@ -812,105 +777,105 @@ static int games_submenu_sel = 0;
 
 static void disp_games_submenu(void)
 {
-	memset(fb, 0, sizeof(fb));
-	static const char *labels[] = { "SNAKE", "FLAPPY", "PONG" };
+    memset(fb, 0, sizeof(fb));
+    static const char *labels[] = { "SNAKE", "FLAPPY", "PONG" };
 
-	int page  = games_submenu_sel / 2;
-	int item0 = page * 2;
-	int item1 = page * 2 + 1;
+    int page  = games_submenu_sel / 2;
+    int item0 = page * 2;
+    int item1 = page * 2 + 1;
 
-	if (games_submenu_sel == item0)
-		fb_putchar_small('>', 0, 0);
-	fb_puts_small((char *)labels[item0], strlen(labels[item0]), 4, 0);
+    if (games_submenu_sel == item0)
+        fb_putchar_small('>', 0, 0);
+    fb_puts_small((char *)labels[item0], strlen(labels[item0]), 4, 0);
 
-	if (item1 < GAMES_COUNT) {
-		if (games_submenu_sel == item1)
-			fb_putchar_small('>', 0, 6);
-		fb_puts_small((char *)labels[item1], strlen(labels[item1]), 4, 6);
-	}
+    if (item1 < GAMES_COUNT) {
+        if (games_submenu_sel == item1)
+            fb_putchar_small('>', 0, 6);
+        fb_puts_small((char *)labels[item1], strlen(labels[item1]), 4, 6);
+    }
+    menu_idle_start();
 }
 
 static void games_submenu_nav(void)
 {
-	games_submenu_sel = (games_submenu_sel + 1) % GAMES_COUNT;
-	disp_games_submenu();
+    games_submenu_sel = (games_submenu_sel + 1) % GAMES_COUNT;
+    disp_games_submenu();
 }
 
 static void games_submenu_select(void)
 {
-	mode = GAME;
-	stop_all_animation();
-	switch (games_submenu_sel) {
-		case 0:
-			game_start((uint16_t *)fb);
-			break;
-		case 1:
-			flappy_start((uint16_t *)fb);
-			break;
-		case 2:
-			pong_start((uint16_t *)fb);
-			break;
-	}
+    mode = GAME;
+    menu_idle_stop();
+    stop_all_animation();
+#if HW_KEY_COUNT != 4
+    btn_onLongPress(KEY1, NULL);
+    btn_onLongPress(KEY2, return_to_menu);
+#endif
+    switch (games_submenu_sel) {
+        case 0:
+            game_start((uint16_t *)fb);
+            break;
+        case 1:
+            flappy_start((uint16_t *)fb);
+            break;
+        case 2:
+            pong_start((uint16_t *)fb);
+            break;
+    }
 }
 
 static void enter_games_submenu(void)
 {
-	games_submenu_sel = 0;
-	stop_all_animation();
+    games_submenu_sel = 0;
+    stop_all_animation();
 
-	btn_onOnePress(KEY1, games_submenu_nav);
-	btn_onOnePress(KEY2, games_submenu_nav);
+    btn_onOnePress(KEY1, games_submenu_nav);
+    btn_onOnePress(KEY2, games_submenu_nav);
 #if HW_KEY_COUNT == 4
-	auxbtn_onOnePress(KEY3, games_submenu_select);
-	auxbtn_onOnePress(KEY4, return_to_menu);
+    auxbtn_onOnePress(KEY3, games_submenu_select);
+    auxbtn_onOnePress(KEY4, return_to_menu);
 #else
-	btn_onLongPress(KEY1, games_submenu_select);
-	btn_onLongPress(KEY2, return_to_menu);
+    btn_onLongPress(KEY1, games_submenu_select);
+    btn_onLongPress(KEY2, badge_cfg.ble_always_on ? games_submenu_select : return_to_menu);
 #endif
 
-	disp_games_submenu();
+    disp_games_submenu();
 }
 
 void return_to_menu()
 {
-	stop_all_animation();
-	tmos_stop_task(common_taskid, CLOCK_TICK);
-	tmos_stop_task(common_taskid, STOPWATCH_TICK);
-	sw_state = SW_STOPPED;
-	clock_active = 0;
+    games_stop();
+    stop_all_animation();
+    tmos_stop_task(common_taskid, CLOCK_TICK);
+    tmos_stop_task(common_taskid, STOPWATCH_TICK);
+    sw_state = SW_STOPPED;
+    clock_active = 0;
 
-	mode = MENU;
-	btn_onOnePress(KEY1, menu_up);
-	btn_onOnePress(KEY2, menu_down);
+    mode = MENU;
+    btn_onOnePress(KEY1, menu_up);
+    btn_onOnePress(KEY2, menu_down);
 #if HW_KEY_COUNT == 4
-	btn_onLongPress(KEY1, NULL);
-	btn_onLongPress(KEY2, NULL);
-	auxbtn_onOnePress(KEY3, menu_select);
-	auxbtn_onOnePress(KEY4, return_to_menu);
+    btn_onLongPress(KEY1, NULL);
+    btn_onLongPress(KEY2, NULL);
+    auxbtn_onOnePress(KEY3, menu_select);
+    auxbtn_onOnePress(KEY4, return_to_menu);
 #else
-	btn_onLongPress(KEY1, menu_select);
-	btn_onLongPress(KEY2, NULL);
+    // Holding either key opens the entry, a short press moves the cursor
+    btn_onLongPress(KEY1, menu_select);
+    btn_onLongPress(KEY2, menu_select);
 #endif
-	disp_menu();
+    disp_menu();
 }
 
 static void disp_charging()
 {
 	int blink = 0;
-	uint32_t elapsed_ms = 0;
-
 	while (1) {
 		btn_tick();
 		int percent = batt_raw2percent(batt_raw());
 
-#ifdef OTA_ENABLED
-		if (!ota_confirmed && elapsed_ms >= OTA_BOOT_CONFIRM_TIMEOUT_MS) {
-			ota_confirm_boot();
-			ota_confirmed = 1;
-		}
-#endif
-
-		if (charging_status()) {
+		// always-on: show the level once and start, even on the charger
+		if (charging_status() && !badge_cfg.ble_always_on) {
 			disp_bat_stt(blink ? percent : 0, 2, 2);
 			if (ani_xbm_next_frame(&fabm_xbm, fb, 16, 0) == 0) {
 				fb_puts(VERSION_ABBR, sizeof(VERSION_ABBR), 16, 2);
@@ -918,11 +883,9 @@ static void disp_charging()
 			}
 			blink = !blink;
 			DelayMs(500);
-			elapsed_ms += 500;
 		} else {
 			disp_bat_stt(percent, 7, 2);
 			DelayMs(500);
-			elapsed_ms += 500;
 			return;
 		}
 	}
@@ -943,6 +906,8 @@ void reload_bmlist()
 
 static void mode_setup_normal()
 {
+	menu_idle_stop();
+	menu_cursor = MENU_IDX_ANIMATION; // holding the key again leads back here
 	btn_onOnePress(KEY2, bm_transition);
 	btn_onLongPress(KEY1, NULL);
 	btn_onLongPress(KEY2, return_to_menu);
@@ -950,36 +915,66 @@ static void mode_setup_normal()
 	start_normal_animation();
 }
 
+static void enter_animation_mode()
+{
+	mode = NORMAL;
+	streaming_enabled = 0;
+	games_stop();
+	tmos_stop_task(common_taskid, CLOCK_TICK);
+	tmos_stop_task(common_taskid, STOPWATCH_TICK);
+	btn_onOnePress(KEY1, NULL);
+	mode_setup_normal();
+}
+
+static void key1_found(uint8_t pin, uint8_t high)
+{
+	badge_cfg.key1_pin = pin;
+	badge_cfg.key1_high = high;
+	cfg_writeflash_def(&badge_cfg);
+
+	stop_all_animation();
+	fb_puts_small("KEY1 OK", 7, 8, 3);
+	if (badge_cfg.ble_always_on)
+		tmos_start_task(common_taskid, MENU_IDLE, 2000000 / 625);
+}
+
 static void disp_ble_off()
 {
-	memset(fb, 0, sizeof(fb));
-	fb_puts_small("BLUETOOTH", 9, 4, 0);
-	fb_puts_small("OFF", 3, 4, 6);
+    memset(fb, 0, sizeof(fb));
+    fb_puts_small("BLUETOOTH", 9, 4, 0);
+    fb_puts_small("OFF", 3, 4, 6);
 }
 
 void handle_after_rx()
 {
-	if (badge_cfg.reset_rx) {
-		SYS_ResetExecute();
-	} else {
-		tmos_stop_task(common_taskid, CLOCK_TICK);
-		tmos_stop_task(common_taskid, STOPWATCH_TICK);
-		sw_state = SW_STOPPED;
-		clock_active = 0;
-		stop_all_animation();
-		disp_ble_off();
-		tmos_start_task(common_taskid, BLE_OFF_DONE, 1500000 / 625);
-	}
+    if (common_taskid == INVALID_TASK_ID)
+        return; // still booting, the message is loaded from flash anyway
+    is_play_sequentially = 1; // show all parts of the new message
+    if (badge_cfg.reset_rx) {
+        SYS_ResetExecute();
+    } else {
+        tmos_stop_task(common_taskid, CLOCK_TICK);
+        tmos_stop_task(common_taskid, STOPWATCH_TICK);
+        sw_state = SW_STOPPED;
+        clock_active = 0;
+        stop_all_animation();
+        if (badge_cfg.ble_always_on) {
+            // stay reachable and show what was received
+            tmos_set_event(common_taskid, BLE_OFF_DONE);
+        } else {
+            disp_ble_off();
+            tmos_start_task(common_taskid, BLE_OFF_DONE, 1500000 / 625);
+        }
+    }
 }
 
 int main()
 {
-#ifdef OTA_ENABLED
-	ReadImageFlag();
-#endif
 	SetSysClock(CLK_SOURCE_PLL_60MHz);
-
-	debug_init();
+	
+#ifdef DEBUG
+	debug_init(); // takes PA8 and PA9
+#endif
 	PRINT("\nDebug console is on UART%d\n", DEBUG);
 
 	cdc_onWrite(legacy_usb_rx);
@@ -1005,14 +1000,10 @@ int main()
 #endif
 
 	power_init();
+	cfg_init(); // disp_charging() needs ble_always_on
+	btn_key1_set(badge_cfg.key1_pin, badge_cfg.key1_high);
+	btn_onKey1Found(key1_found);
 	disp_charging();
-#ifdef OTA_ENABLED
-	if (!ota_confirmed) {
-		ota_confirm_boot();
-		ota_confirmed = 1;
-	}
-#endif
-	cfg_init();
 	xbm_t spl = {
 		.bits = &(badge_cfg.splash_bm_bits),
 		.w = badge_cfg.splash_bm_w,
@@ -1021,7 +1012,8 @@ int main()
 	};
 	play_splash(&spl, 0, 0, badge_cfg.splash_speedT);
 
-	load_bmlist();
+	if (!badge_cfg.ble_always_on)
+		load_bmlist(); // otherwise enter_animation_mode() does it below
 
 	ble_setup();
 
@@ -1035,10 +1027,15 @@ int main()
 	pong_init();
 	stop_all_animation();
 
-	mode = MENU;
-	disp_menu();
+	if (badge_cfg.ble_always_on) {
+		enter_animation_mode();
+	} else {
+		mode = MENU;
+		disp_menu();
+	}
 	while (1) {
 		TMOS_SystemProcess();
+		watchdog_feed();
 	}
 }
 

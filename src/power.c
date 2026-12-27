@@ -4,15 +4,55 @@
 #include "button.h"
 #include "debug.h"
 
+/* The ROM looks at the BOOT pin (KEY2) only after a reset of the power-on kind, so
+ * hold KEY2 while calling this. Same sequence as in HardFault_Handler(). */
+__HIGH_CODE
+void reset_to_bootloader(void)
+{
+	PFIC_DisableAllIRQ();
+	FLASH_ROM_SW_RESET();
+	sys_safe_access_enable();
+	R16_INT32K_TUNE = 0xFFFF;
+	sys_safe_access_enable();
+	R8_RST_WDOG_CTRL |= RB_SOFTWARE_RESET;
+	sys_safe_access_disable();
+	while (1);
+}
+
+// Wake-up edge. Without a real handler the weak stub in the startup code is an
+// endless loop: display dark, keys dead, until the battery is empty (#207)
+__INTERRUPT
+__HIGH_CODE
+void GPIOA_IRQHandler(void)
+{
+	GPIOA_ClearITFlagBit(0xFFFF);
+}
+
+__INTERRUPT
+__HIGH_CODE
+void GPIOB_IRQHandler(void)
+{
+	R16_PB_INT_IF = 0xFFFF;
+}
+
 void poweroff()
 {
+	// These would switch pins back on
+	PFIC_DisableIRQ(TMR0_IRQn);
+	PFIC_DisableIRQ(TMR3_IRQn);
+
 	// Stop wasting energy
 	GPIOA_ModeCfg(GPIO_Pin_All, GPIO_ModeIN_Floating);
 	GPIOB_ModeCfg(GPIO_Pin_All, GPIO_ModeIN_Floating);
 
-	// Configure wake-up
-	GPIOA_ModeCfg(KEY1_PIN, KEY1_PULL_MODE);
-	GPIOA_ITModeCfg(KEY1_PIN, KEY1_WAKE_EDGE);
+	// Configure wake-up, either key switches the badge on again
+	btn_key1_wakeup();
+	GPIOPinRemap(ENABLE, RB_PIN_INTX); // interrupt of PB22 instead of PB8
+	GPIOB_ModeCfg(KEY2_PIN, GPIO_ModeIN_PU);
+	// On release: this is the BOOT pin too, low during a reset it could lead into
+	// the bootloader
+	GPIOB_ITModeCfg(KEY2_PIN, GPIO_ITMode_RiseEdge);
+	PFIC_EnableIRQ(GPIO_B_IRQn);
 	GPIOA_ModeCfg(CHARGE_STT_PIN, GPIO_ModeIN_PU);
 	GPIOA_ITModeCfg(CHARGE_STT_PIN, GPIO_ITMode_FallEdge);
 	PFIC_EnableIRQ(GPIO_A_IRQn);

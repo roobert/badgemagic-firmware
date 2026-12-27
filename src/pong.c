@@ -253,6 +253,13 @@ static void on_key2_long(void)
     tmos_start_task(pong_taskid, EVT_PADDLE_DOWN, MS_TO_TMOS(PADDLE_REPEAT_MS));
 }
 
+void pong_stop(void)
+{
+    tmos_stop_task(pong_taskid, EVT_BALL_TICK);
+    tmos_stop_task(pong_taskid, EVT_PADDLE_UP);
+    tmos_stop_task(pong_taskid, EVT_PADDLE_DOWN);
+}
+
 void pong_init(void)
 {
     pong_taskid = TMOS_ProcessEventRegister(pong_task);

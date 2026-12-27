@@ -29,6 +29,8 @@ typedef struct {
 	uint16_t splash_speedT;
 	uint8_t reset_rx; // Reset after bitmap received
 	uint8_t ble_security;  // 1 = require PIN for BLE transfers, 0 = open
+	uint8_t key1_pin;  // found by the first press, see button.c
+	uint8_t key1_high;
 
 	uint8_t crc;
 } __attribute__((packed)) badge_cfg_t;

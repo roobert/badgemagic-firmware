@@ -6,8 +6,9 @@
 #include "CH58x_common.h"
 
 #ifndef BLE_BUFF_LEN
-// MTU = 64 but clients should request new MTU, otherwise default will be 23
-#define BLE_BUFF_LEN (64 + 4)
+// MTU = 128 but clients should request new MTU, otherwise default will be 23.
+// A full stream_bitmap frame is 89 bytes and has to fit into one write (#194)
+#define BLE_BUFF_LEN (128 + 4)
 #endif
 
 #ifndef BLE_TX_NUM_EVENT

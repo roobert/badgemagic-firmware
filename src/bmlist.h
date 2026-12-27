@@ -20,12 +20,13 @@ typedef struct bm_st {
 	struct bm_st *prev;
 } bm_t;
 
+/* The pixels of all bitmaps live in one fixed block. On the heap, messages of
+ * changing sizes would break the little RAM up until a large one no longer fits.
+ * 1280 columns are 29 full frames or 160 chunks of an upload. */
+#define BM_RAM_COLS (1280)
+
+void bm_ram_reset(void); // give the whole block back
 bm_t *bm_new(uint16_t width);
-static inline void bm_free(bm_t *bm) 
-{
-	free(bm->buf);
-	free(bm);
-}
 
 bm_t *bmlist_insert(bm_t *at, bm_t *new);
 bm_t *bmlist_append(bm_t *new);

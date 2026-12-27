@@ -75,14 +75,21 @@ bm_t *bmlist_drop(bm_t *bm)
 	if (bm == current)
 		current = (next == bm) ? NULL : next;
 
-	free(bm->buf);
-	free(bm);
+	free(bm); // the pixels are not on the heap, see bm_ram_reset()
 	return (next == bm) ? NULL : next;
+}
+
+static uint16_t bm_ram[BM_RAM_COLS];
+static uint16_t bm_ram_used;
+
+void bm_ram_reset(void)
+{
+	bm_ram_used = 0;
 }
 
 bm_t *bm_new(uint16_t width)
 {
-	if (width == 0)
+	if (width == 0 || width > BM_RAM_COLS - bm_ram_used)
 		return NULL;
 
 	bm_t *bm = calloc(1, sizeof(*bm));
@@ -90,11 +97,9 @@ bm_t *bm_new(uint16_t width)
 		return NULL;
 
 	bm->width = width;
-	bm->buf = calloc(width, sizeof(*bm->buf));
-	if (!bm->buf) {
-		free(bm);
-		return NULL;
-	}
+	bm->buf = &bm_ram[bm_ram_used];
+	memset(bm->buf, 0, width * sizeof(*bm->buf));
+	bm_ram_used += width;
 
 	bm->next = bm;
 	bm->prev = bm;

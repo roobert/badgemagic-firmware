@@ -8,6 +8,7 @@ static inline void reset_jump()
 	asm volatile("j 0x00");
 }
 
+void reset_to_bootloader(void);
 void power_init();
 void poweroff();
 int batt_raw();

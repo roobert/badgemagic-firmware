@@ -15,7 +15,7 @@ static uint8_t TxCharVal[256];
 static uint16_t TxLen;
 
 static const uint16_t RxCharUUID = 0xF057;
-static uint8_t RxCharProps = GATT_PROP_WRITE;
+static uint8_t RxCharProps = GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 #define RxCharVal TxCharVal
 static gattCharCfg_t TxCCCD[1];
 
@@ -41,7 +41,7 @@ static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 	if (!gattPermitWrite(pAttr->permissions)) {
 		return ATT_ERR_WRITE_NOT_PERMITTED;
 	}
-
+	
 	uint16_t uuid = BUILD_UINT16(pAttr->type.uuid[0], pAttr->type.uuid[1]);
 	if(uuid == GATT_CLIENT_CHAR_CFG_UUID) {
 		bStatus_t ret = GATTServApp_ProcessCCCWriteReq(connHandle, pAttr, pValue, len,
@@ -73,7 +73,10 @@ static bStatus_t read_handler(uint16_t connHandle, gattAttribute_t *pAttr,
 	}
 
 	if (uuid == TxCharUUID) {
-		*pLen = MIN(TxLen-offset, maxLen);
+		uint16_t valid = MIN(TxLen, sizeof(TxCharVal));
+		if (offset > valid)
+			return ATT_ERR_INVALID_OFFSET;
+		*pLen = MIN(valid - offset, maxLen);
 		tmos_memcpy(pValue, &pAttr->pValue[offset], *pLen);
 		return SUCCESS;
 	}
@@ -121,7 +124,7 @@ static uint8 isNotifyEnabled(uint16 connHandle)
 /**
  * @brief   Send notify to client. Currently support one client connection
  *          only.
- *
+ * 
  * @param	val Value to be sent
  * @param	len length of val. This should not be larger than MTU.
  * @return	bStatus_t
@@ -149,8 +152,9 @@ bStatus_t ng_notify(uint8_t *val, uint8_t len)
 	tmos_memcpy(noti.pValue, val, len);
 
 	bStatus_t ret = GATT_Notification(TxCCCD->connHandle, &noti, FALSE);
-	GATT_bm_free((gattMsg_t *)&noti, ATT_HANDLE_VALUE_NOTI);
 	if (ret != SUCCESS) {
+		// on success the stack owns the buffer and frees it (#196)
+		GATT_bm_free((gattMsg_t *)&noti, ATT_HANDLE_VALUE_NOTI);
 		PRINT("ble: noti sending failed\n");
 		return ret;
 	}

@@ -1,7 +1,8 @@
 #ifndef __DATA_H__
 #define __DATA_H__
 
-#define HIGHSCORE_EEPROM_OFFSET  0x7FF8
+// In a page of its own: the badge configuration uses the last 512 bytes
+#define HIGHSCORE_EEPROM_OFFSET  0x7D00
 #define HIGHSCORE_MAGIC          0xA55A
 
 #include <stdint.h>
@@ -26,6 +27,7 @@ typedef struct {
 }  __attribute__((packed)) data_legacy_t;
 
 #define LEGACY_TRANSFER_WIDTH (16)
+#define LEGACY_MAX_CHUNKS (BM_RAM_COLS / 8) // more does not fit into RAM
 #define LEGACY_HEADER_SIZE (sizeof(data_legacy_t) - sizeof(uint8_t *))
 #define LEGACY_GET_SPEED(mode) ((mode) >> 4)
 #define LEGACY_GET_ANIMATION(mode) ((mode) & 0x0F)
@@ -48,14 +50,9 @@ static inline uint16_t bswap16(uint16_t i) {
 uint32_t bigendian16_sum(uint16_t *s, int len);
 
 uint32_t data_flatSave(uint8_t *data, uint32_t len);
-uint16_t data_flash2newmem(uint8_t **chunk, uint32_t n);
 
 void data_get_header(data_legacy_t *buf);
 
-void chunk2buffer(uint8_t *chunk, uint16_t size, uint16_t *buf);
-void chunk2bm(uint8_t *chunk, uint16_t size, bm_t *bm);
-
-bm_t *chunk2newbm(uint8_t *chunk, uint16_t size);
 bm_t *flash2newbm(uint32_t n);
 
 uint16_t data_read_highscore(void);

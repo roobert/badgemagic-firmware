@@ -3,6 +3,7 @@
  * invalid values which will make the badge broke.
  */
 #include "config.h"
+#include "button.h"
 #include "resource.h"
 #include "res/foss-asia-2.xbm"
 #include "debug.h"
@@ -19,7 +20,7 @@ badge_cfg_t badge_cfg;
 /* In case of first time firmware upgrading */
 void cfg_fallback()
 {
-	badge_cfg.ble_always_on = 0;
+	badge_cfg.ble_always_on = 1; // unattended display, reachable without the menu
 	memcpy(badge_cfg.ble_devname, "LED Badge Magic\0\0\0\0", 20);
 	/* OEM app testing: */
 	// memcpy(badge_cfg.ble_devname, "LSLED\0\0\0\0\0\0\0\0\0\0\0\0\0\0", 20);
@@ -37,6 +38,8 @@ void cfg_fallback()
 
 	badge_cfg.reset_rx = FALSE;
 	badge_cfg.ble_security = 0;  // insecure by default
+	badge_cfg.key1_pin = KEY1_UNKNOWN;
+	badge_cfg.key1_high = 0;
 }
 
 void cfg_update_crc(badge_cfg_t *cfg)
@@ -52,6 +55,11 @@ int cfg_writeflash(uint16_t flash_offs, badge_cfg_t *cfg)
 		return -1;
 	}
 	cfg_update_crc(&badge_cfg);
+	// Data-Flash has to be erased before it can be written again
+	uint16_t start = flash_offs & ~(EEPROM_PAGE_SIZE - 1);
+	int ret = EEPROM_ERASE(start, EEPROM_MAX_SIZE - start);
+	if (ret)
+		return ret;
 	return EEPROM_WRITE(flash_offs, cfg, CFG_SIZE);
 }
 

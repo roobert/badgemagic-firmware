@@ -7,6 +7,7 @@
 #include "power.h"
 #include "debug.h"
 #include "config.h"
+#include "button.h"
 #include "leddrv.h"
 
 // TODO: Some of configs can be added, just listing:
@@ -153,12 +154,29 @@ static uint8_t cfg_led_brightness(uint8_t *val, uint16_t len)
 	PRINT(__func__);
 	PRINT("\n");
 
+	if (len < 1) return -2;
 	uint8_t lvl = val[0];
 	if (lvl >= BRIGHTNESS_LEVELS)
 		return -2;
 
 	badge_cfg.led_brightness = lvl;
 	return 0;
+}
+
+// Pin that KEY1 was found on, 0x7F if it is not known. Bit 6: high when pressed
+static uint8_t key1_query(uint8_t *val, uint16_t len)
+{
+	if (badge_cfg.key1_pin == KEY1_UNKNOWN)
+		return 0x7F;
+	return badge_cfg.key1_pin | (badge_cfg.key1_high ? 0x40 : 0);
+}
+
+// Look for KEY1 again, it is the pin of the next key press
+static uint8_t key1_forget(uint8_t *val, uint16_t len)
+{
+	badge_cfg.key1_pin = KEY1_UNKNOWN;
+	btn_key1_set(KEY1_UNKNOWN, 0);
+	return (uint8_t)cfg_writeflash_def(&badge_cfg);
 }
 
 uint8_t misc(uint8_t *val, uint16_t len)
@@ -170,6 +188,8 @@ uint8_t misc(uint8_t *val, uint16_t len)
 	const uint8_t (*misc_cmd[])(uint8_t *, uint16_t) = {
 		cfg_splash_speed,
 		cfg_led_brightness,
+		key1_query,
+		key1_forget,
 	};
 
 	uint8_t fn = val[0];

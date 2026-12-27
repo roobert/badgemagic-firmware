@@ -231,6 +231,8 @@ Parameters:
 
 - Adjust splash screen speed: `[0x00, speed_ms]`. `speed_ms` (16-bit) is the delay of each frame in milliseconds and must not be lower than 10 ms.
 - Adjust LED brightness: `[0x01, brightness_level]`. `brightness_level` has a value from 0 to 3.
+- Ask for the pin of KEY1: `[0x02]`. Bits 0 to 5 of the answer are the pin, 0 to 15 for PA0 to PA15, 16 and 17 for PB16 and PB17. Bit 6 is set if the pin is high while KEY1 is pressed. The answer `0x7f` means that KEY1 has not been found yet.
+- Forget the pin of KEY1: `[0x03]`. The next press of KEY1 finds it again.
 
 Returns:
 
