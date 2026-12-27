@@ -1,6 +1,8 @@
 /* Included in front of every source file of the firmware */
 #pragma once
 
+#include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 
 /* The heap of the badge, see heap_badge.c and heap_guard.c */
@@ -15,11 +17,13 @@ void fw_free(void *block);
 
 /* Instead of src/power.h, which has RISC-V assembly in it */
 #define __RESET_H__
-#define CHARGE_STT_PIN (1u << 0)
+#define CHARGE_STT_PIN GPIO_Pin_0
 void reset_jump(void);
 void reset_to_bootloader(void);
 void power_init(void);
-void poweroff(void);
+void poweroff(bool again);
+uint8_t reset_reason(void);
+uint32_t off_seconds(void);
 int batt_raw(void);
 int charging_status(void);
 int batt_raw2percent(int raw);

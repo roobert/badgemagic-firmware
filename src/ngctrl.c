@@ -5,6 +5,7 @@
 
 #include "ble/profile.h"
 #include "power.h"
+#include "offlog.h"
 #include "debug.h"
 #include "config.h"
 #include "button.h"
@@ -28,7 +29,7 @@ static void cfg_reset_rx(uint8_t *state, uint16_t len)
 
 inline static void __poweroff(uint8_t *val, uint16_t len)
 {
-	poweroff();
+	switch_off();
 }
 
 inline static void __reset(uint8_t *val, uint16_t len)
@@ -179,6 +180,17 @@ static uint8_t key1_forget(uint8_t *val, uint16_t len)
 	return (uint8_t)cfg_writeflash_def(&badge_cfg);
 }
 
+// One entry of the log from the last time the badge was off, see offlog.h
+static uint8_t offlog_query(uint8_t *val, uint16_t len)
+{
+	offlog_entry_t entry;
+
+	if (len < 1) return -2;
+	if (!offlog_read(val[0], &entry))
+		return -1;
+	return ng_notify((uint8_t *)&entry, sizeof(entry)); // SUCCESS is 0
+}
+
 uint8_t misc(uint8_t *val, uint16_t len)
 {
 	PRINT(__func__);
@@ -190,6 +202,7 @@ uint8_t misc(uint8_t *val, uint16_t len)
 		cfg_led_brightness,
 		key1_query,
 		key1_forget,
+		offlog_query,
 	};
 
 	uint8_t fn = val[0];

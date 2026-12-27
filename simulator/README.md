@@ -19,7 +19,7 @@ SIM_LOG=1 build/sim menu     # with the log that the badge prints over USB
 
 A failed test shows what was on the display.
 
-What it can not show: Bluetooth itself, USB, the LED matrix, how the badge gets into the bootloader and how it wakes up after OFF. `tools/badge.py check` tests the Bluetooth part on a real badge.
+What it can not show: Bluetooth itself, USB, the LED matrix and what the chip does while it sleeps. It does check which pins could wake the badge up after OFF, and that none of them floats. `tools/badge.py check` tests the Bluetooth part on a real badge.
 
 ## A new test
 
@@ -35,3 +35,5 @@ static void my_test(void)
 	check(mode == MENU, "holding KEY2 opens the menu");
 }
 ```
+
+A test about OFF needs several starts of the badge. `next_start()` runs a function in a process of its own with the flash as it is, see `off_and_on` for an example.

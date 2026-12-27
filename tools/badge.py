@@ -12,12 +12,14 @@ encoding of the messages comes from hass-badgemagic, get it once with
   badge.py all-on               sends an image with every pixel on
   badge.py key1                 tells which pin KEY1 was found on
   badge.py key1 forget          forgets it, the next press of KEY1 counts
+  badge.py wakeups              tells what woke the badge up when it was off last time
   badge.py check                tests the firmware on the badge, takes about 7 minutes
 """
 
 import argparse
 import datetime as dt
 import importlib
+import struct
 import sys
 import time
 import types
@@ -69,7 +71,8 @@ class Badge:
         self.adapter = adapters[0]
         self.path = None
         self.characteristics = {}
-        self.answer = None
+        self.answers = []
+        self.data = b""
         self.subscription = None
 
     # BlueZ ---------------------------------------------------------------
@@ -188,10 +191,13 @@ class Badge:
     def _changed(self, _bus, _sender, _path, _interface, _signal, values):
         value = values.unpack()[1].get("Value")
         if value is not None:
-            self.answer = bytes(value)
+            self.answers.append(bytes(value))
 
     def ask(self, data):
-        """Sends a command and returns the answer of the firmware."""
+        """Sends a command and returns the answer of the firmware.
+
+        The answer is always a single byte. Anything longer before it is data.
+        """
         if self.subscription is None:
             if ANSWER not in self.characteristics:
                 raise BadgeError("The service for settings is missing. Does the badge run the open firmware?")
@@ -204,20 +210,21 @@ class Badge:
         context = GLib.MainContext.default()
         while context.iteration(False):
             pass
-        self.answer = None
+        self.answers = []
         self.write(COMMAND, data)
         end = time.monotonic() + 5
-        while self.answer is None and time.monotonic() < end:
+        while not (self.answers and len(self.answers[-1]) == 1):
+            if time.monotonic() > end:
+                raise BadgeError(f"No answer to the command {data.hex(' ')}.")
             context.iteration(False)
             time.sleep(0.005)
-        if self.answer is None:
-            raise BadgeError(f"No answer to the command {data.hex(' ')}.")
-        return self.answer
+        self.data = b"".join(self.answers[:-1])
+        return self.answers[-1]
 
     def command(self, data):
-        self.ask(data)
+        answer = self.ask(data)
         try:
-            ng.decode_result(data[0], self.answer)
+            ng.decode_result(data[0], answer)
         except ng.CommandError as error:
             raise BadgeError(f"The badge reports an error: {error}") from None
 
@@ -306,6 +313,30 @@ def key1(badge, forget):
             f"{'the supply' if value & 0x40 else 'ground'}.")
 
 
+def wakeups(badge):
+    """Reads the log of the badge: what woke it up while it was off."""
+    find(badge)
+    badge.connect()
+    entries = []
+    while len(entries) < 32 and badge.ask(bytes([ng.Command.MISC, 0x04, len(entries)])) == b"\0":
+        entries.append(struct.unpack("<BBBBI", badge.data))
+    if not entries:
+        say("The badge has not been off since this firmware was installed, or the firmware "
+            "does not keep a log.")
+        return
+    for what, reset, keys, _, seconds in entries[1:]:
+        # Read when it woke up. KEY2 wakes it up on release, so it is not down any more.
+        # After sleeping the chip reports 0 here, the datasheet says 5
+        reason = {
+            1: "the power was gone for a moment",
+            3: "the reset pin",
+        }.get(reset, "KEY1 was down" if keys & 1 else "no key was down")
+        say(f"Woken up after {dt.timedelta(seconds=seconds)}: {reason}. "
+            f"{'Switched on.' if what == 0xA3 else 'Stayed off.'}")
+    woken = sum(entry[0] == 0xA2 for entry in entries)
+    say(f"Woken up and gone back to sleep: {woken} times{' or more' if woken >= 30 else ''}.")
+
+
 def restart_and_connect(badge, name=NAME):
     badge.restart()
     badge.disconnect()
@@ -375,7 +406,7 @@ def check(badge):
 
 def main():
     parser = argparse.ArgumentParser(description="LED badge over Bluetooth")
-    parser.add_argument("command", choices=["find", "text", "demo", "all-on", "key1", "check"])
+    parser.add_argument("command", choices=["find", "text", "demo", "all-on", "key1", "wakeups", "check"])
     parser.add_argument("text", nargs="?", help="the text to send, or 'forget' for key1")
     parser.add_argument("--dry-run", action="store_true", help="print the image, send nothing")
     args = parser.parse_args()
@@ -399,6 +430,8 @@ def main():
                 deliver(badge, *messages)
             elif args.command == "key1":
                 key1(badge, args.text == "forget")
+            elif args.command == "wakeups":
+                wakeups(badge)
             elif args.command == "check":
                 check(badge)
             else:

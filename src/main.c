@@ -17,6 +17,7 @@
 #include "pong.h"
 
 #include "power.h"
+#include "offlog.h"
 #include "data.h"
 #include "config.h"
 #include "debug.h"
@@ -598,7 +599,7 @@ static void menu_select(){
             for (int i = 0; isPressed(KEY2) || (isPressed(KEY1) && i < 500); i++)
                 DelayMs(10);
             DelayMs(50);
-            poweroff();
+            switch_off();
             break;
     }
 }
@@ -871,7 +872,8 @@ static void disp_charging()
 {
 	int blink = 0;
 	while (1) {
-		btn_tick();
+		if (!badge_cfg.ble_always_on)
+			btn_tick();
 		int percent = batt_raw2percent(batt_raw());
 
 		// always-on: show the level once and start, even on the charger
@@ -945,6 +947,34 @@ static void disp_ble_off()
     fb_puts_small("OFF", 3, 4, 6);
 }
 
+#define SWITCH_ON_HOLD (800)  // ms that a key has to be held
+#define SWITCH_ON_WAIT (2000) // ms without any key until the badge goes off again
+
+/* The badge was off and something woke it up: a key that was only touched, a
+ * disturbance, or a reset. Nobody notices that, because it only starts when a key is
+ * held. KEY2 does not wake it up before it is released, so that one has to be pressed
+ * once more. */
+static void wait_for_switch_on()
+{
+    DelayMs(5); // the pull-ups were switched on just now
+    uint8_t keys = (isPressed(KEY1) ? OFFLOG_KEY1 : 0) | (isPressed(KEY2) ? OFFLOG_KEY2 : 0);
+
+    for (int idle = 0; idle < SWITCH_ON_WAIT; idle += 10) {
+        // As long as KEY1 is not known holding it does nothing, so then it just starts
+        if (!btn_key1_known() || btn_held(KEY1) >= SWITCH_ON_HOLD
+                || btn_held(KEY2) >= SWITCH_ON_HOLD) {
+            offlog_add(OFFLOG_ON, keys);
+            btn_ignore();
+            return;
+        }
+        DelayMs(10);
+        if (isPressed(KEY1) || isPressed(KEY2))
+            idle = 0;
+    }
+    offlog_add(OFFLOG_WOKEN, keys);
+    poweroff(true);
+}
+
 void handle_after_rx()
 {
     if (common_taskid == INVALID_TASK_ID)
@@ -977,6 +1007,12 @@ int main()
 #endif
 	PRINT("\nDebug console is on UART%d\n", DEBUG);
 
+	cfg_init(); // disp_charging() needs ble_always_on
+	btn_key1_set(badge_cfg.key1_pin, badge_cfg.key1_high);
+	btn_init();
+	if (offlog_is_off())
+		wait_for_switch_on();
+
 	cdc_onWrite(legacy_usb_rx);
 	hiddev_onWrite(legacy_usb_rx);
 	usb_start();
@@ -988,7 +1024,6 @@ int main()
 
 	bmlist_init(LED_COLS * 4);
 
-	btn_init();
 	btn_onOnePress(KEY1, menu_up);
 	btn_onOnePress(KEY2, menu_down);
 	btn_onLongPress(KEY1, menu_select);
@@ -1000,8 +1035,6 @@ int main()
 #endif
 
 	power_init();
-	cfg_init(); // disp_charging() needs ble_always_on
-	btn_key1_set(badge_cfg.key1_pin, badge_cfg.key1_high);
 	btn_onKey1Found(key1_found);
 	disp_charging();
 	xbm_t spl = {
@@ -1019,6 +1052,7 @@ int main()
 
 	spawn_tasks();
 	btn_init_task();
+	btn_ignore(); // whatever was pressed while the badge started
 #if HW_KEY_COUNT == 4
 	auxbtn_init_task();
 #endif

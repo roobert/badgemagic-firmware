@@ -20,6 +20,8 @@ extern struct board {
 	uint32_t noisy[2];   // pins that read something else every time
 	bool charging;
 	bool ignore_off;     // keep running after a power off, for the random test
+	uint32_t off_seconds; // that the badge was off, before this start
+	uint8_t reset;       // kind of the last reset, 5 is waking up after OFF
 } board;
 
 /* What the firmware did to the hardware */
@@ -27,10 +29,21 @@ extern struct seen {
 	int restart, bootloader, power_off;
 	bool old_jump;       // went to the bootloader by jumping to address 0
 	bool off_with_key;   // a key was down at the power off
+	uint32_t off_irqs;   // interrupts that were still enabled then
+	bool usb;            // started
 	int rtc_set;
 	bool advertising;
 	int answer;          // to the last command, -1 for none
+	uint8_t data[20];    // that came with the answer
+	int data_len;
+	int no_task;         // calls for a task that does not exist (yet)
 } seen;
+
+/* What the pins look like at the moment. For port 0 is PA and 1 is PB. */
+extern struct pins {
+	uint32_t up, down;     // have a resistor to the supply or to ground
+	uint32_t fall, rise;   // wake the badge up at that edge
+} pins[2];
 
 /* The data flash. It keeps its content when a test restarts the badge. */
 #define FLASH_SIZE (0x8000)

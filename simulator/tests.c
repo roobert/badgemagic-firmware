@@ -175,6 +175,281 @@ static void off_with_key2(void)
 	off_with(&key2);
 }
 
+/* Off and on. Every part is a new start of the badge, with whatever woke it up. */
+
+static void goes_off(void)
+{
+	start_with_message();
+	select_off();
+	press(&key2, HOLD);
+	check(seen.power_off && seen.rtc_set == 1, "the badge goes off, the time starts at 0");
+}
+
+static void stays_off(void)
+{
+	bool dark = !seen.usb;
+
+	for (int i = 0; i < 1000; i++) {
+		run(10);
+		dark &= pixels() == 0 && !seen.usb;
+	}
+	check(dark, "nothing of this is to be seen");
+	check(seen.power_off == 1 && seen.rtc_set == 0, "the badge is off again, the time goes on");
+}
+
+static void comes_on(void)
+{
+	check(pixels() > 0 && seen.usb, "the badge starts");
+	run(5000);
+	check(mode == NORMAL && shows(1), "the message is there, no menu");
+	check(!seen.bootloader && !seen.power_off, "and it keeps running");
+}
+
+static void disturbed(void) // a disturbance or a reset, or KEY2 was released
+{
+	stays_off();
+}
+
+static void key1_touched(void)
+{
+	key1 = true;
+	run(700);
+	key1 = false;
+	stays_off();
+}
+
+static void key1_flutters(void)
+{
+	for (int i = 0; i < 200; i++) {
+		key1 = i & 1;
+		run(rand() % 60);
+	}
+	key1 = false;
+	stays_off();
+}
+
+static void both_touched(void)
+{
+	for (int i = 0; i < 4; i++) {
+		run(1500);
+		check(!seen.power_off, "the badge waits for a key");
+		press(i & 1 ? &key1 : &key2, 500);
+	}
+	stays_off();
+}
+
+static void key1_held(void)
+{
+	key1 = true;
+	run(1000);
+	key1 = false;
+	comes_on();
+}
+
+static void key1_held_very_long(void)
+{
+	key1 = true;
+	run(8000);
+	check(mode == NORMAL && shows(1), "the message is there although KEY1 is still down");
+	key1 = false;
+	run(1000);
+	check(mode == NORMAL && shows(1), "releasing it changes nothing");
+	press(&key2, HOLD);
+	press(&key1, TAP);
+	press(&key1, HOLD);
+	check(seen.power_off && seen.rtc_set == 1, "KEY1 works as usual afterwards");
+}
+
+static void key2_twice(void)
+{
+	run(1000); // woke up when it was released
+	key2 = true;
+	run(1000);
+	key2 = false;
+	comes_on();
+}
+
+static void just_starts(void)
+{
+	run(5000);
+	check(mode == NORMAL && shows(1), "it starts without any key");
+}
+
+static void off_and_on(void)
+{
+	next_start(goes_off);
+	next_start(disturbed);
+	next_start(key1_touched);
+	next_start(key1_flutters);
+	next_start(both_touched);
+	next_start(key1_held);
+	next_start(just_starts); // a reset while the badge is on
+	next_start(goes_off);
+	next_start(key2_twice);
+	next_start(just_starts);
+	next_start(goes_off);
+	next_start(key1_held_very_long);
+	next_start(disturbed);
+	next_start(key1_held);
+}
+
+/* Without Bluetooth always on the badge starts with the menu, and keys already count
+ * while it shows the charging level */
+static void goes_off_from_menu(void)
+{
+	start_with_message();
+	check(command("04 00 00") == 0 && command("06") == 0, "Bluetooth is not always on");
+	switch_off();
+	run(100);
+	check(seen.power_off, "the badge goes off");
+}
+
+static void comes_on_with_menu(void)
+{
+	board.charging = turn == 1;
+	key1 = true;
+	run(3000);
+	board.charging = false;
+	run(3000);
+	key1 = false;
+	run(1000);
+	check(mode == MENU && pixels() > 0, "it starts with the menu, KEY1 has not opened anything");
+}
+
+static void on_with_menu(void)
+{
+	next_start(goes_off_from_menu);
+	next_start(disturbed);
+	next_start(comes_on_with_menu);
+}
+
+static void log_is_right(void)
+{
+	static const uint8_t what[] = { 0xA1, 0xA2, 0xA2, 0xA3 }, keys[] = { 0, 0, 1, 1 };
+	char hex[16];
+
+	board.off_seconds = 100000;
+	key1_held();
+	for (int i = 0; i < 4; i++) {
+		sprintf(hex, "08 04 %02x", i);
+		check(command(hex) == 0 && seen.data_len == 8, "the badge tells an entry of the log");
+		check(seen.data[0] == what[i] && seen.data[2] == keys[i], "with what happened");
+		check(seen.data[1] == 5, "and the kind of reset");
+		check(*(uint32_t *)&seen.data[4] == (i == 0 ? 0 : 100000), "and the time");
+	}
+	check(command("08 04 04") == 0xFF && !seen.data_len, "there are no more entries");
+	check(command("08 04 ff") == 0xFF && command("08 04") == 0xFE, "nonsense is rejected");
+}
+
+static void disturbed_after_a_day(void)
+{
+	board.off_seconds = 99998;
+	disturbed();
+}
+
+static void key1_touched_after_a_day(void)
+{
+	board.off_seconds = 99999;
+	key1_touched();
+}
+
+static void off_log(void)
+{
+	next_start(goes_off);
+	next_start(disturbed_after_a_day);
+	next_start(key1_touched_after_a_day);
+	next_start(log_is_right);
+}
+
+/* More wake-ups than there is space for */
+static void off_log_full(void)
+{
+	next_start(goes_off);
+	for (int i = 0; i < 40; i++)
+		next_start(disturbed);
+	next_start(key1_held);
+	next_start(just_starts);
+	next_start(goes_off);
+	next_start(disturbed);
+	next_start(key1_held);
+}
+
+static void goes_off_by_command(void)
+{
+	start_with_message();
+	command("01 00");
+	run(100);
+	check(seen.power_off && seen.rtc_set == 1, "the badge goes off, the time starts at 0");
+}
+
+static void off_by_command(void)
+{
+	next_start(goes_off_by_command);
+	next_start(disturbed);
+	next_start(key1_held);
+}
+
+static void goes_off_without_key1(void)
+{
+	run(4000);
+	send(still(1));
+	run(1000);
+	select_off();
+	press(&key2, HOLD);
+	check(seen.power_off && badge_cfg.key1_pin == KEY1_UNKNOWN, "off, and KEY1 is not known");
+}
+
+/* Nobody could know how to switch it on again then, so anything will do */
+static void on_without_key1(void)
+{
+	next_start(goes_off_without_key1);
+	next_start(just_starts);
+}
+
+/* The wrong pin was learned and looks pressed or not, KEY2 must work anyway */
+static void wrong_key1_pressed(void)
+{
+	board.tied_low[0] = 1u << 6;
+	run(1000);
+	comes_on();
+}
+
+static void learns_wrong_key1(void)
+{
+	start_with_message();
+	badge_cfg.key1_pin = 6;
+	cfg_writeflash_def(&badge_cfg);
+	switch_off();
+	run(100);
+}
+
+static void wrong_key1(void)
+{
+	next_start(learns_wrong_key1);
+	next_start(disturbed);
+	next_start(key2_twice);
+	next_start(learns_wrong_key1);
+	next_start(wrong_key1_pressed);
+}
+
+/* Whatever was in the flash before does not keep the badge from starting */
+static void sends_message(void)
+{
+	start_with_message();
+}
+
+static void old_flash(void)
+{
+	next_start(sends_message);
+	srand(turn);
+	for (int i = 0; i < 0x100; i++)
+		flash[0x7C00 + i] = turn == 0 ? 0 : turn == 1 ? 0xA1 : rand();
+	next_start(just_starts);
+	next_start(goes_off);
+	next_start(disturbed);
+	next_start(key1_held);
+}
+
 static void start_on_charger(void)
 {
 	memcpy(flash, still(1)->data, still(1)->len);
@@ -227,11 +502,10 @@ static void watchdog(void)
 
 /* Messages -------------------------------------------------------------------------- */
 
-static void two_parts(void)
+static struct message *two_pictures(void)
 {
 	static struct message m;
 	uint16_t columns[2 * LED_COLS];
-	bool first = false, second = false;
 
 	message_start(&m);
 	for (int part = 1; part <= 2; part++) {
@@ -239,16 +513,40 @@ static void two_parts(void)
 		picture(part, columns + LED_COLS);
 		message_add(&m, FIXED, columns, 2 * LED_COLS);
 	}
-	start();
-	press(&key2, TAP); // stops at one part
-	run(300);
-	send(&m);
+	return &m;
+}
+
+static bool shows_both(void)
+{
+	bool first = false, second = false;
+
 	for (int i = 0; i < 800; i++) {
 		run(50);
 		first |= shows(1);
 		second |= shows(2);
 	}
-	check(first && second, "a new message shows all its parts again");
+	return first && second;
+}
+
+static void two_parts(void)
+{
+	start();
+	press(&key2, TAP); // stops at one part
+	run(300);
+	send(two_pictures());
+	check(shows_both(), "a new message shows all its parts again");
+}
+
+static void key_while_starting(void)
+{
+	memcpy(flash, two_pictures()->data, two_pictures()->len);
+	run(1200);
+	press(&key2, TAP);
+	run(4000);
+	press(&key2, HOLD);
+	check(mode == MENU, "holding KEY2 opens the menu");
+	run(11000);
+	check(shows_both(), "a key that was pressed during the start does not count later");
 }
 
 static void width_41(void)
@@ -415,6 +713,44 @@ static void wire_key1(void)
 		(board.to_supply ? board.tied_low : board.tied_high)[board.port] = 1u << board.pin;
 }
 
+/* What the pins do while the badge is off. None may float, and nothing but the keys may
+ * wake it up. */
+static void off_pins(void)
+{
+	uint32_t a = 0xFFFF & ~GPIO_Pin_5, b = 0xFFFFFF & ~(GPIO_Pin_10 | GPIO_Pin_11);
+	uint32_t key, leds_a = 0x9C10, leds_b = 0x3CF3FF;
+
+	wire_key1();
+	board.tied_low[0] |= turn < 4 ? GPIO_Pin_7 : 0; // a pin that is connected to ground
+	start();
+	check(badge_cfg.key1_pin == board.pin, "KEY1 is known");
+	select_off();
+	press(&key2, HOLD);
+	check(seen.power_off, "the badge is off");
+
+	check((pins[0].up ^ pins[0].down) == a && (pins[1].up ^ pins[1].down) == b,
+			"all pins have a resistor, but not the ones of the battery and of USB");
+	check((pins[0].up & leds_a) == leds_a && (pins[1].up & leds_b) == leds_b,
+			"the pins of the LEDs all have the same level");
+	check(!(pins[0].up & board.tied_low[0] & GPIO_Pin_7), "no current flows for nothing");
+
+	key = board.port == 0 ? 1u << board.pin : 0;
+	check(pins[0].rise == (board.to_supply ? key : 0) && pins[0].fall == (board.to_supply ? 0 : key),
+			"on PA only KEY1 wakes the badge up, and when it is pressed");
+	check(pins[board.port].up >> board.pin & 1 ? !board.to_supply : board.to_supply,
+			"the resistor pulls KEY1 the other way");
+	check(pins[1].rise == GPIO_Pin_22 && !pins[1].fall, "on PB only KEY2 does, when it is released");
+	check(seen.off_irqs == (1 << GPIO_A_IRQn | 1 << GPIO_B_IRQn), "no other interrupt is left");
+}
+
+/* As long as KEY1 is not known, KEY1 of an older board and the charging cable do too */
+static void off_pins_without_key1(void)
+{
+	goes_off_without_key1();
+	check(pins[0].rise == GPIO_Pin_1 && pins[0].fall == GPIO_Pin_0, "PA1 and the cable");
+	check(pins[1].rise == GPIO_Pin_22 && !pins[1].fall, "and KEY2");
+}
+
 static void find_key1(void)
 {
 	int off, animation;
@@ -450,7 +786,10 @@ static void find_key1_after_restart(void)
 	int before;
 
 	wire_key1();
-	run(5000);
+	key1 = turn == 0; // it was switched off
+	run(1000);
+	key1 = false;
+	run(4000);
 	check(shows(1), "message is on the display");
 	press(&key2, HOLD);
 	before = pixels();
@@ -568,11 +907,22 @@ const struct test tests[] = {
 	{ "pin", pin },
 	{ "off_with_key1", off_with_key1 },
 	{ "off_with_key2", off_with_key2 },
+	{ "off_and_on", off_and_on },
+	{ "on_with_menu", on_with_menu, NULL, 2 },
+	{ "off_log", off_log },
+	{ "off_log_full", off_log_full },
+	{ "off_by_command", off_by_command },
+	{ "on_without_key1", on_without_key1 },
+	{ "wrong_key1", wrong_key1 },
+	{ "old_flash", old_flash, NULL, 20 },
+	{ "off_pins", off_pins, NULL, 44 },
+	{ "off_pins_without_key1", off_pins_without_key1 },
 	{ "start_on_charger", start_on_charger },
 	{ "bootloader", bootloader },
 	{ "busy_main_loop", busy_main_loop },
 	{ "watchdog", watchdog },
 	{ "two_parts", two_parts },
+	{ "key_while_starting", key_while_starting },
 	{ "width_41", width_41 },
 	{ "blank_messages", blank_messages },
 	{ "oversized", oversized },

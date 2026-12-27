@@ -165,6 +165,7 @@ int command(const char *hex)
 		hex += read;
 	}
 	seen.answer = -1;
+	seen.data_len = 0;
 	ng_parse(bytes, count);
 	return seen.answer;
 }
@@ -180,6 +181,7 @@ static bool passes(void (*function)(void))
 		alarm(60);
 		function();
 		check(heap_errors() == 0, "no mistakes on the heap");
+		check(seen.no_task == 0, "no call for a task that does not exist");
 		fflush(stdout);
 		_exit(failures != 0);
 	}
@@ -187,6 +189,12 @@ static bool passes(void (*function)(void))
 	if (WIFSIGNALED(status))
 		printf("    FAILED  ended by signal %d\n", WTERMSIG(status));
 	return status == 0;
+}
+
+void next_start(void (*part)(void))
+{
+	if (!passes(part))
+		failures++;
 }
 
 static bool run_test(const struct test *t)

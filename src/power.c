@@ -35,26 +35,53 @@ void GPIOB_IRQHandler(void)
 	R16_PB_INT_IF = 0xFFFF;
 }
 
-void poweroff()
+// What the last reset was, see RB_RESET_FLAG
+uint8_t reset_reason(void)
 {
-	// These would switch pins back on
-	PFIC_DisableIRQ(TMR0_IRQn);
-	PFIC_DisableIRQ(TMR3_IRQn);
+	return R8_RESET_STATUS & RB_RESET_FLAG;
+}
 
-	// Stop wasting energy
-	GPIOA_ModeCfg(GPIO_Pin_All, GPIO_ModeIN_Floating);
-	GPIOB_ModeCfg(GPIO_Pin_All, GPIO_ModeIN_Floating);
+/* The RTC is the only thing that goes on while the badge is off. It starts at 0 in
+ * poweroff() and is not set again until the Bluetooth stack starts. */
+uint32_t off_seconds(void)
+{
+	return (R32_RTC_CNT_DAY & 0x3FFF) * 86400 + R16_RTC_CNT_2S * 2;
+}
 
-	// Configure wake-up, either key switches the badge on again
-	btn_key1_wakeup();
+#define BATTERY_PIN (GPIO_Pin_5) // PA, in the middle of a voltage divider
+#define USB_PINS (GPIO_Pin_10 | GPIO_Pin_11) // PB
+
+void poweroff(bool again)
+{
+	// Any interrupt would end the sleep before it has begun, and the timers would
+	// switch pins back on
+	uint32_t irqs;
+	SYS_DisableAllIrq(&irqs);
+
+	if (!again)
+		RTC_InitTime(2020, 1, 1, 0, 0, 0);
+
+	// No pin may float. The LEDs work like little solar cells, and PB8 is one of
+	// their pins and shares its interrupt with KEY2. RST# is among these pins too
+	GPIOA_ModeCfg(GPIO_Pin_All & ~BATTERY_PIN, GPIO_ModeIN_PU);
+	GPIOA_ModeCfg(BATTERY_PIN, GPIO_ModeIN_Floating);
+	GPIOB_ModeCfg(GPIO_Pin_All & ~USB_PINS, GPIO_ModeIN_PU);
+	GPIOB_ModeCfg(USB_PINS, GPIO_ModeIN_Floating);
+
+	// Configure wake-up, only the keys can do that. The badge starts if one of them is
+	// held, see wait_for_switch_on()
+	R16_PA_INT_EN = 0;
+	R16_PB_INT_EN = 0;
 	GPIOPinRemap(ENABLE, RB_PIN_INTX); // interrupt of PB22 instead of PB8
-	GPIOB_ModeCfg(KEY2_PIN, GPIO_ModeIN_PU);
+	btn_key1_wakeup(); // also waits until all levels are stable
 	// On release: this is the BOOT pin too, low during a reset it could lead into
 	// the bootloader
 	GPIOB_ITModeCfg(KEY2_PIN, GPIO_ITMode_RiseEdge);
 	PFIC_EnableIRQ(GPIO_B_IRQn);
-	GPIOA_ModeCfg(CHARGE_STT_PIN, GPIO_ModeIN_PU);
-	GPIOA_ITModeCfg(CHARGE_STT_PIN, GPIO_ITMode_FallEdge);
+	// The charging status changes whenever the charger likes, on boards with USB-C it
+	// is known for that (#117). So it only helps out as long as KEY1 is not known
+	if (!btn_key1_known())
+		GPIOA_ITModeCfg(CHARGE_STT_PIN, GPIO_ITMode_FallEdge);
 	PFIC_EnableIRQ(GPIO_A_IRQn);
 	PWR_PeriphWakeUpCfg(ENABLE, RB_SLP_GPIO_WAKE, Long_Delay);
 

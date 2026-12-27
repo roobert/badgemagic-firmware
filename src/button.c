@@ -157,15 +157,25 @@ static void key1_report(void)
 		key1FoundHandler(pin, key1_high);
 }
 
-// Let KEY1 switch the badge on again. PB16 and PB17 can not do that.
+bool btn_key1_known(void)
+{
+	return key1_mask != 0;
+}
+
+// Before the badge goes off: let KEY1 wake it up again. PB16 and PB17 can not do that.
 void btn_key1_wakeup(void)
 {
 	uint32_t pin = key1_mask ? key1_mask : KEY1_DEFAULT_PIN;
 	bool high = key1_mask ? key1_high : true;
-	if (!(pin & SCAN_PINS_A))
-		return;
-	GPIOA_ModeCfg(pin, high ? GPIO_ModeIN_PD : GPIO_ModeIN_PU);
-	GPIOA_ITModeCfg(pin, high ? GPIO_ITMode_RiseEdge : GPIO_ITMode_FallEdge);
+
+	// All of these have a pull-up now. One that is low anyway gets a pull-down
+	// instead, so that no current flows
+	DelayMs(1);
+	scan_pull(~scan_read() & (SCAN_PINS_A | SCAN_PINS_B) & ~pin, false);
+	scan_pull(pin, !high);
+	DelayMs(1);
+	if (pin & SCAN_PINS_A)
+		GPIOA_ITModeCfg(pin, high ? GPIO_ITMode_RiseEdge : GPIO_ITMode_FallEdge);
 }
 
 __HIGH_CODE
@@ -215,6 +225,16 @@ void btn_tick(void)
 			longPressPending[i] = false;
 			if (longPressHandler[i]) longPressHandler[i]();
 		}
+	}
+}
+
+// What was pressed so far does not count. A key that is still held does nothing until it
+// is released.
+void btn_ignore(void)
+{
+	for (int i = 0; i < KEY_INDEX; i++) {
+		onePressPending[i] = false;
+		longPressPending[i] = false;
 	}
 }
 

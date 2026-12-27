@@ -20,7 +20,7 @@ in_bootloader() {
     return 1
 }
 
-echo "Plug in the badge and hold KEY2 until a single pixel is on, that takes about 3 s."
+echo "Plug in the badge, switch it on and hold KEY2 until a single pixel is on, that takes about 3 s."
 echo "The first time, or if nothing happens: hold KEY2 and short C3 for a moment."
 echo "Waiting, stop with Ctrl+C."
 until in_bootloader; do sleep 0.2; done

@@ -1,6 +1,7 @@
 #ifndef __BUTTON_H__
 #define __BUTTON_H__
 
+#include <stdbool.h>
 #include "CH58x_common.h"
 
 enum keys {
@@ -22,6 +23,7 @@ int isPressed(int key);
 int btn_held(int key);
 void btn_key1_set(uint8_t pin, uint8_t high);
 void btn_onKey1Found(void (*handler)(uint8_t pin, uint8_t high));
+bool btn_key1_known(void);
 void btn_key1_wakeup(void);
 
 void btn_onOnePress(int key, void (*handler)(void));
@@ -29,6 +31,7 @@ void btn_onLongPress(int key, void (*handler)(void));
 void btn_init();
 void btn_init_task(void);
 void btn_tick(void);
+void btn_ignore(void);
 void watchdog_feed(void);
 
 #endif /* __BUTTON_H__ */
