@@ -236,6 +236,11 @@ all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET
 b1144c:
 	$(MAKE) -B all BUILD_DIR=build/b1144c KEY_COUNT=2 LED_T_PB6=1 \
 		KEY1_ACTIVE_LOW=0 SWAP_KEYS=0 HARDWARE_REV1=0 HARDWARE_REV3=0 SLOT=
+	@cd build/b1144c && { \
+		if command -v shasum >/dev/null; then hash=$$(shasum -a 256 badgemagic-ch582.bin); \
+		else hash=$$(sha256sum badgemagic-ch582.bin); fi && \
+		echo "B1144C single 2 PB6 $${hash%% *}" > badgemagic-ch582.bin.b1144c; \
+	}
 
 
 

@@ -6,5 +6,6 @@
 <key>CFBundleIdentifier</key><string>local.badgemagic.simulator</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Discover nearby LED badges, read battery and firmware details, and send your chosen preview.</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

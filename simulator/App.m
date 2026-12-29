@@ -1,4 +1,7 @@
-#import <Cocoa/Cocoa.h>
+#import "Bluetooth.h"
+#import "USB.h"
+#import "Artwork.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSColor *rgb(int c) {
     return [NSColor colorWithSRGBRed:(c>>16)/255.0 green:((c>>8)&255)/255.0
@@ -62,6 +65,9 @@ static void box(NSRect rect, CGFloat radius, int color) {
 
 @interface App : NSObject <NSApplicationDelegate,NSWindowDelegate> {
     NSWindow *window;
+    BadgeBrowser *browser;
+    USBUpdater *usb;
+    NSSegmentedControl *transport;
     Panel *panel;
     NSTextField *status, *feedback, *message, *pin, *stats;
     NSPopUpButton *effect;
@@ -71,7 +77,7 @@ static void box(NSRect rect, CGFloat radius, int color) {
     NSFileHandle *input, *output;
     NSTimer *timer;
     BOOL busy, paused;
-    NSString *pending;
+    NSString *pending, *pendingTitle;
     double last, feedbackUntil;
     int mask, ticks[2];
 }
@@ -105,14 +111,19 @@ static void box(NSRect rect, CGFloat radius, int color) {
         }
     }
     NSApp.mainMenu=bar;
-    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,550)
+    window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,1210,550)
         styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
         backing:NSBackingStoreBuffered defer:NO];
     window.appearance=[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    window.title=@"Badge Simulator";
+    window.title=@"Badge Magic  ·  Simulator and devices";
     window.delegate=self;
     panel=[[Panel alloc] initWithFrame:NSMakeRect(0,0,800,550)];
-    window.contentView=panel;
+    NSView *root=[[NSView alloc] initWithFrame:NSMakeRect(0,0,1210,550)];
+    window.contentView=root;
+    [root addSubview:panel];
+    if (NSScreen.mainScreen.visibleFrame.size.width<1210)
+        [window setContentSize:NSMakeSize(NSScreen.mainScreen.visibleFrame.size.width,550)];
+    root.bounds=NSMakeRect(0,0,1210,550);
     [self label:@"Badge Magic" rect:NSMakeRect(26,22,164,34) size:24 color:0xffffff];
     [self label:@"B1144C   /   44 × 11" rect:NSMakeRect(194,32,144,21) size:13 color:0xa7adb8];
     status=[self label:@"Starting…" rect:NSMakeRect(355,30,172,23) size:14 color:0x78dfb7];
@@ -139,13 +150,23 @@ static void box(NSRect rect, CGFloat radius, int color) {
     [effect addItemsWithTitles:@[@"Scroll left",@"Scroll right",@"Scroll up",@"Scroll down",@"Fixed",@"Animation",@"Snowflake",@"Picture",@"Laser"]];
     [effect selectItemAtIndex:4]; effect.controlSize=NSControlSizeLarge;
     [panel addSubview:effect];
-    sendButton=[self button:@"Send to simulator" rect:NSMakeRect(626,430,148,34) action:@selector(upload:)];
+    sendButton=[self button:@"Preview text" rect:NSMakeRect(626,430,148,34) action:@selector(upload:)];
     sendButton.bezelColor=rgb(0xab421c);
     pin=[[NSTextField alloc] initWithFrame:NSMakeRect(26,474,86,26)];
     pin.placeholderString=@"PIN"; pin.hidden=YES;
     [panel addSubview:pin];
     feedback=[self label:@"" rect:NSMakeRect(26,478,745,22) size:13 color:0xfab18e];
-    stats=[self label:@"" rect:NSMakeRect(26,513,748,23) size:12 color:0xa4a8b2];
+    stats=[self label:@"" rect:NSMakeRect(26,513,575,23) size:12 color:0xa4a8b2];
+    [self button:@"Import image…" rect:NSMakeRect(626,499,148,34) action:@selector(importImage:)];
+    transport=[NSSegmentedControl segmentedControlWithLabels:@[@"Bluetooth",@"USB firmware"]
+        trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(changeTransport:)];
+    transport.frame=NSMakeRect(815,500,380,34);
+    transport.selectedSegment=0;
+    [root addSubview:transport];
+    browser=[[BadgeBrowser alloc] initWithFrame:NSMakeRect(800,0,410,490)];
+    usb=[[USBUpdater alloc] initWithFrame:browser.frame]; usb.hidden=YES;
+    [root addSubview:browser]; [root addSubview:usb];
+    browser.summary=nil;
     [window center]; [window makeKeyAndOrderFront:nil];
     [window makeFirstResponder:nil]; [NSApp activateIgnoringOtherApps:YES];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown|NSEventMaskKeyUp handler:^NSEvent *(NSEvent *e) {
@@ -155,11 +176,24 @@ static void box(NSRect rect, CGFloat radius, int color) {
         return nil;
     }];
     [self launch];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"--scan"]) [browser scan];
+}
+- (void)changeTransport:(id)sender {
+    if (browser.sending) { transport.selectedSegment=0; [self notice:@"Wait for the Bluetooth upload to finish."]; return; }
+    if (usb.working) { transport.selectedSegment=1; return; }
+    browser.hidden=transport.selectedSegment==1;
+    usb.hidden=!browser.hidden;
+    if (browser.hidden) [browser stop];
+    else [browser scan];
+}
+- (BOOL)windowShouldClose:(NSWindow *)sender { return !usb.writing && !browser.sending; }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app {
+    return (usb.writing || browser.sending) ? NSTerminateCancel : NSTerminateNow;
 }
 - (void)launch {
     task=[NSTask new];
     task.executableURL=[[NSBundle mainBundle] URLForResource:@"sim" withExtension:nil];
-    task.arguments=@[@"live"];
+    task.arguments=@[@"preview"];
     NSPipe *in=[NSPipe pipe], *out=[NSPipe pipe];
     task.standardInput=in; task.standardOutput=out;
     input=in.fileHandleForWriting; output=out.fileHandleForReading;
@@ -171,7 +205,7 @@ static void box(NSRect rect, CGFloat radius, int color) {
 }
 - (void)windowDidResignKey:(NSNotification *)n { keys[0].down=keys[1].down=NO; }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return YES; }
-- (void)applicationWillTerminate:(NSNotification *)n { [timer invalidate]; [input closeFile]; }
+- (void)applicationWillTerminate:(NSNotification *)n { [browser stop]; [timer invalidate]; [input closeFile]; }
 - (void)toggle:(id)sender { paused=!paused; pause.title=paused?@"Resume":@"Pause"; }
 - (void)restart:(id)sender {
     if (!task.running) { [timer invalidate]; busy=NO; [self launch]; return; }
@@ -179,6 +213,7 @@ static void box(NSRect rect, CGFloat radius, int color) {
     pending=@"reset";
 }
 - (void)clear:(id)sender {
+    browser.preview=nil; browser.summary=nil;
     [self restart:nil]; pending=@"clear"; pin.stringValue=@""; message.stringValue=@"HELLO"; [effect selectItemAtIndex:4];
 }
 - (void)notice:(NSString *)s {
@@ -190,6 +225,22 @@ static void box(NSRect rect, CGFloat radius, int color) {
     if (!s.length || s.length>213 || [s rangeOfString:@"[^ -~]" options:NSRegularExpressionSearch].location!=NSNotFound) {
         [self notice:@"Use 1–213 printable ASCII characters."]; return;
     }
+    [self queue:s mode:effect.indexOfSelectedItem title:[NSString stringWithFormat:@"%@ · %@",effect.titleOfSelectedItem,s]];
+}
+- (void)importImage:(id)sender {
+    NSOpenPanel *picker=[NSOpenPanel openPanel];
+    picker.allowedContentTypes=@[UTTypePNG,UTTypeJPEG,UTTypeGIF,UTTypeTIFF,UTTypeBMP];
+    NSButton *invert=[NSButton checkboxWithTitle:@"Light up dark pixels" target:nil action:nil];
+    picker.accessoryView=invert; picker.accessoryViewDisclosed=YES;
+    [picker beginSheetModalForWindow:window completionHandler:^(NSModalResponse result) {
+        if (result!=NSModalResponseOK) return;
+        NSString *title=nil;
+        NSString *columns=BadgeArtwork(picker.URL,invert.state==NSControlStateValueOn,&title);
+        if (!columns) { [self notice:@"Could not decode this image."]; return; }
+        [self queue:columns mode:9 title:title];
+    }];
+}
+- (void)queue:(NSString *)payload mode:(NSInteger)animation title:(NSString *)title {
     int code=-1;
     if (!pin.hidden && pin.stringValue.length) {
         if ([pin.stringValue rangeOfString:@"^[0-9]{4}$" options:NSRegularExpressionSearch].location==NSNotFound) {
@@ -198,7 +249,9 @@ static void box(NSRect rect, CGFloat radius, int color) {
         code=pin.intValue;
     }
     if (paused) [self toggle:nil];
-    pending=[NSString stringWithFormat:@"%ld %d %@",(long)effect.indexOfSelectedItem,code,s];
+    pending=[NSString stringWithFormat:@"%ld %d %@",(long)animation,code,payload];
+    pendingTitle=title;
+    browser.preview=nil; browser.summary=nil;
     [window makeFirstResponder:nil];
 }
 - (void)tick:(NSTimer *)timer {
@@ -215,6 +268,7 @@ static void box(NSRect rect, CGFloat radius, int color) {
     }
     BOOL control=[pending isEqual:@"clear"] || [pending isEqual:@"reset"];
     BOOL sent=pending && !control;
+    NSString *title=sent ? pendingTitle : nil;
     NSString *line=control ? pending : [NSString stringWithFormat:@"%d %d %@",ms,mask,pending ?: @"-1 -1"];
     pending=nil; busy=YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE,0), ^{
@@ -222,7 +276,7 @@ static void box(NSRect rect, CGFloat radius, int color) {
         @try {
             [self->input writeData:[[line stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
             NSMutableData *data=[NSMutableData data];
-            while (data.length<1024) {
+            while (data.length<4096) {
                 NSData *chunk=self->output.availableData;
                 if (!chunk.length) break;
                 [data appendData:chunk];
@@ -231,29 +285,33 @@ static void box(NSRect rect, CGFloat radius, int color) {
             response=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         } @catch (NSException *exception) { NSLog(@"%@",exception); }
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self displayFrame:response sent:sent];
+            [self displayFrame:response title:title];
             self->busy=NO;
         });
     });
 }
-- (void)displayFrame:(NSString *)response sent:(BOOL)sent {
+- (void)displayFrame:(NSString *)response title:(NSString *)title {
     NSArray<NSString *> *parts=[[response stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsSeparatedByString:@" "];
-    if (parts.count!=6 || parts.lastObject.length!=132) {
+    if ((parts.count!=6 && parts.count!=7) || parts[5].length!=132) {
         [timer invalidate]; status.stringValue=@"Stopped";
         feedback.stringValue=@"Simulator stopped. Click Restart to run again."; return;
     }
-    if (![panel.bits isEqual:parts.lastObject]) {
-        panel.bits=parts.lastObject; panel.needsDisplay=YES;
+    if (![panel.bits isEqual:parts[5]]) {
+        panel.bits=parts[5]; panel.needsDisplay=YES;
     }
     int mode=parts[0].intValue;
     NSArray *modes=@[@"Menu",@"Display",@"Pairing",@"Clock",@"Game",@"Shutting down",@"Off",@"Bootloader",@"Restarting"];
     status.stringValue=paused ? @"Paused" : modes[mode];
     pin.hidden=!parts[2].intValue;
     feedback.frame=NSMakeRect(pin.hidden?26:122,478,pin.hidden?746:646,23);
-    stats.stringValue=[NSString stringWithFormat:@"Simulated hardware     •     Peak heap  %@ / 2500 bytes     •     Memory errors  %@",parts[3],parts[4]];
-    if (sent) {
+    stats.stringValue=[NSString stringWithFormat:@"Simulator    •    Peak heap  %@ / 2500 B    •    Errors  %@",parts[3],parts[4]];
+    if (title && !pending) {
         switch (parts[1].intValue) {
-            case 0: [self notice:@"Message accepted by the firmware."]; break;
+            case 0:
+                browser.preview=parts.count==7 ? BadgePackets(parts[6]) : nil;
+                browser.summary=browser.preview ? [@"Preview · " stringByAppendingString:title] : nil;
+                [self notice:browser.preview ? browser.summary : @"No packets available. Preview again."];
+                break;
             case -4: case -5: [self notice:@"Open BT-PAIRING and enter the displayed PIN."]; break;
             default: [self notice:@"Message rejected. Check the badge state."]; break;
         }

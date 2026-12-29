@@ -34,3 +34,29 @@ def run(program):
 
 for executable in sys.argv[1:]:
     run(executable)
+
+
+def preview(program):
+    # A full frame and an even-length animation, including a non-byte-aligned
+    # frame boundary. Ordinary ticks and rejected commands must not export data.
+    left = '001' + '000' * 43
+    right = '000' * 43 + '400'
+    commands = ['500 0 9 -1 ' + left, '500 0 9 -1 ' + (left + right) * 14,
+                '500 0 9 -1 ' + '800' * 44, '500 0 -1 -1', '500 0 4 -1 ' + 'X' * 213]
+    output = subprocess.run([program, 'preview'], input='\n'.join(commands) + '\n',
+                            text=True, capture_output=True, timeout=10, check=True)
+    frames = [line.split() for line in output.stdout.splitlines()]
+    assert len(frames) == len(commands)
+    assert len(frames[2]) == len(frames[3]) == 6 and frames[2][1] == '-1'
+    for i, chunks, mode in [(0, 6, 0x44), (1, 154, 0x75), (4, 160, 0x44)]:
+        data = bytes.fromhex(frames[i][6])
+        assert data[:6] == b'wang\0\0' and data[8] == mode
+        assert int.from_bytes(data[16:18], 'big') == chunks
+        assert len(data) % 16 == 0 and not any(data[64+chunks*11:])
+    raw = bytes.fromhex(frames[1][6])[64:]
+    assert raw[0] == 128 and raw[10*11+10] == 1
+    print(program, 'preview packets passed')
+
+
+for executable in sys.argv[1:]:
+    preview(executable)

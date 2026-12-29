@@ -65,4 +65,4 @@ extern int turn;
 
 void random_test(int rounds, int seed);
 
-int live(void);
+int live(bool export_packets);

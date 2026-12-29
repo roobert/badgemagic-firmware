@@ -214,8 +214,8 @@ int main(int argc, char **argv)
 	int count = 0, failed = 0;
 
 	flash = mmap(NULL, FLASH_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-	if (argc == 2 && !strcmp(argv[1], "live"))
-		return live();
+	if (argc == 2 && (!strcmp(argv[1], "live") || !strcmp(argv[1], "preview")))
+		return live(!strcmp(argv[1], "preview"));
 
 	if (argc > 1 && !strcmp(argv[1], "-v")) {
 		verbose = true;
