@@ -5,13 +5,13 @@
 ## First connection
 
 1. Disconnect active clients. On a two-button badge, tap to move and hold KEY1 to select.
-2. Open BLUETOOTH. If it says OPEN TO ALL, hold to select SET PAIRED. When it shows NOT PAIRED, hold to select PAIR NEW. If another client is connected, choose DISCONNECT first.
+2. Open BLUETOOTH. If it says OPEN TO ALL, select BT-SECURITY → SET PAIRED. This returns you to BLUETOOTH. When it shows NOT PAIRED, hold to select PAIR NEW. If another client is connected, choose DISCONNECT first.
 3. Connect within 60 seconds. Type the six digits shown on the badge into the operating system pairing dialog, including leading zeros. Hold KEY1 to cancel.
 4. Disconnect and reconnect to check bond reuse. Only one host connection is supported at a time. Trust applies to the host and may be shared by its apps.
 
-Use BLUETOOTH → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Selecting SET OPEN clears trust and allows open access. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
+Use BLUETOOTH → BT-SECURITY → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Selecting BT-SECURITY → SET OPEN clears trust and allows open access. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
 
-The top row alternates the current trust state with the radio state. ADVERTISING means the badge can be discovered. PAIRED followed by a number counts stored bonds. TRUSTED means this link has access. CONNECTED alone does not establish trust. The arrow marks the action you can take. Confirm SET OPEN or FORGET ALL with a second hold, or tap to cancel.
+The top row alternates the current trust state with the radio state. ADVERTISING means the badge can be discovered. PAIRED followed by a number counts stored bonds. TRUSTED means this link has access. CONNECTED alone does not establish trust. The bottom row shows the selected action. Confirm SET OPEN or FORGET ALL with a second hold, or tap to cancel.
 
 Use Badge Manager → Badge settings → Scan for badges during the countdown. Discovery uses the advertised FEE0 service. There is no need to select the badge in the system Bluetooth list. If the badge shows FLASH USB, install through an SC1-aware Manager. FLASH ERR indicates boot counter storage failed. BT CONFIG means the stack rejected security setup. Neither error permits enrollment.
 

@@ -168,7 +168,7 @@ static void enter_clock_submenu();
 static void disp_stopwatch();
 void return_to_menu();
 static void enter_games_submenu(void);
-static void enter_security_submenu();
+static void enter_bluetooth_menu(void);
 
 __HIGH_CODE
 static void bm_transition()
@@ -654,7 +654,7 @@ static void menu_select(){
             mode_setup_normal();
             break;
         case MENU_IDX_BLE:
-            enter_security_submenu();
+            enter_bluetooth_menu();
             break;
         case MENU_IDX_CLOCK:
             enter_clock_submenu();
@@ -767,12 +767,12 @@ static void clock_submenu_select()
     }
 }
 
-// The top row is live state. Only the arrow row is an action.
-enum { BT_DROP, BT_ENABLE, BT_PAIR, BT_FORGET, BT_OPEN, BT_BACK, BT_ITEMS };
+// The top row is live state. The bottom row is the selected action.
+enum { BT_DROP, BT_PAIR, BT_SECURITY, BT_ENABLE, BT_FORGET, BT_OPEN, BT_BACK, BT_ITEMS };
 static const char *bt_actions[] = {
-    "DISCONNECT", "SET PAIRED", "PAIR NEW", "FORGET ALL", "SET OPEN", "BACK"
+    "DISCONNECT", "PAIR NEW", "BT-SECURITY", "SET PAIRED", "FORGET ALL", "SET OPEN", "BACK"
 };
-static int bt_action, bt_confirm;
+static int bt_action, bt_confirm, bt_in_security;
 static uint32_t bt_changed;
 
 static void bt_stop(void)
@@ -791,8 +791,12 @@ static void bt_rows(const char *state, const char *action, int arrow)
 
 static int bt_available(int item)
 {
+    if (item == BT_BACK) return 1;
+    if (bt_in_security != (item == BT_ENABLE || item == BT_FORGET || item == BT_OPEN))
+        return 0;
     switch (item) {
     case BT_DROP: return radio_connected();
+    case BT_SECURITY: return badge_cfg.ble_security || (!radio_connected() && !radio_error());
     case BT_ENABLE: return !badge_cfg.ble_security && !radio_connected() && !radio_error();
     case BT_PAIR: return badge_cfg.ble_security && !radio_connected() && !radio_error();
     case BT_FORGET: return badge_cfg.ble_security && radio_count() > 0;
@@ -845,10 +849,11 @@ static void bt_refresh(void)
             state = label;
         }
     }
-    bt_rows(state, bt_actions[bt_action], 1);
+    // BT-SECURITY fills all eleven character cells.
+    bt_rows(state, bt_actions[bt_action], bt_action != BT_SECURITY);
 }
 
-static void bt_result_back(void) { enter_security_submenu(); }
+static void bt_result_back(void) { enter_bluetooth_menu(); }
 
 void security_message(const char *text)
 {
@@ -861,14 +866,14 @@ void security_message(const char *text)
     btn_onLongPress(KEY2, bt_result_back);
 }
 
-static void security_submenu_nav(void)
+static void bt_nav(void)
 {
     bt_advance();
     bt_refresh();
     menu_idle_start();
 }
 
-static void security_submenu_select(void)
+static void bt_select(void)
 {
     if (!bt_available(bt_action)) { bt_refresh(); return; }
     if (!bt_confirm && (bt_action == BT_FORGET || bt_action == BT_OPEN)) {
@@ -878,14 +883,25 @@ static void security_submenu_select(void)
         return;
     }
     switch (bt_action) {
-    case BT_BACK: return_to_menu(); return;
+    case BT_BACK:
+        if (!bt_in_security) { return_to_menu(); return; }
+        bt_in_security = 0;
+        bt_action = BT_SECURITY;
+        bt_changed = TMOS_GetSystemClock();
+        bt_refresh();
+        menu_idle_start();
+        return;
+    case BT_SECURITY:
+        bt_in_security = 1;
+        bt_nav();
+        return;
     case BT_DROP:
         radio_disconnect();
-        enter_security_submenu();
+        enter_bluetooth_menu();
         return;
     case BT_ENABLE:
         if (security_select(SECURITY_PAIRED)) security_message("SAVE ERROR");
-        else enter_security_submenu();
+        else enter_bluetooth_menu();
         return;
     case BT_OPEN:
         security_message(security_select(SECURITY_DISABLED) ? "SAVE ERROR" : "OPEN TO ALL");
@@ -912,23 +928,24 @@ static void security_submenu_select(void)
     }
 }
 
-static void enter_security_submenu(void)
+static void enter_bluetooth_menu(void)
 {
     stop_all_animation();
     bt_stop();
     if (!radio_connected()) ble_enable_advertise();
     bt_menu = 1;
+    bt_in_security = 0;
     bt_action = BT_ITEMS - 1;
-    btn_onOnePress(KEY1, security_submenu_nav);
-    btn_onOnePress(KEY2, security_submenu_nav);
+    btn_onOnePress(KEY1, bt_nav);
+    btn_onOnePress(KEY2, bt_nav);
 #if HW_KEY_COUNT == 4
-    auxbtn_onOnePress(KEY3, security_submenu_select);
+    auxbtn_onOnePress(KEY3, bt_select);
     auxbtn_onOnePress(KEY4, return_to_menu);
 #else
-    btn_onLongPress(KEY1, security_submenu_select);
-    btn_onLongPress(KEY2, security_submenu_select);
+    btn_onLongPress(KEY1, bt_select);
+    btn_onLongPress(KEY2, bt_select);
 #endif
-    security_submenu_nav();
+    bt_nav();
     tmos_start_reload_task(common_taskid, BT_REFRESH, 800);
 }
 
