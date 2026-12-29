@@ -174,6 +174,8 @@ static void pairing_setup(void)
     check(line_is("PAIR IN 59S", 6), "live countdown");
     run(60000);
     check(!security_window() && mode != DOWNLOAD, "pairing timeout");
+    extern uint8_t simulated_pair_mode;
+    check(simulated_pair_mode == GAPBOND_PAIRING_MODE_NO_PAIRING, "expiry disables pairing requests");
 }
 
 static void pairing_restart(void)
@@ -189,7 +191,9 @@ static void pairing_restart(void)
     bond_managers.passcodeCB(NULL, 1, 0, 1);
     check(!simulated_key && !security_authorized(), "no remote enrollment");
     bonds_disconnected(0x13);
+    check(simulated_pair_mode == GAPBOND_PAIRING_MODE_NO_PAIRING, "no pairing on boot");
     check(!security_enroll(), "open window for link loss");
+    check(simulated_pair_mode == GAPBOND_PAIRING_MODE_INITIATE, "request security on local enrollment");
     bonds_connected(1);
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
     bond_managers.passcodeCB(NULL, 1, 0, 1);
@@ -210,7 +214,7 @@ static void pairing_restart(void)
     check(line_is("PAIR 0B", 0), "preserve stack failure even when SC did not complete");
     bonds_disconnected(0x13);
     simulated_flags = 0;
-    check(!security_enroll() && simulated_pair_mode == GAPBOND_PAIRING_MODE_WAIT_FOR_REQ, "open enrollment");
+    check(!security_enroll() && simulated_pair_mode == GAPBOND_PAIRING_MODE_INITIATE, "open enrollment");
     bonds_connected(1);
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
     bond_managers.passcodeCB(NULL, 1, 0, 1);

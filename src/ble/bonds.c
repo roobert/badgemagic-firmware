@@ -90,8 +90,10 @@ int radio_pairable(int enable)
 #ifdef BADGE_SC
     if (enable && sc_prepare()) return -1;
 #endif
+    // PAIR NEW is physical consent to request security on connection. A host
+    // may otherwise report insufficient encryption without initiating pairing.
     int result = bond_option(GAPBOND_PERI_PAIRING_MODE,
-                             enable ? GAPBOND_PAIRING_MODE_WAIT_FOR_REQ : GAPBOND_PAIRING_MODE_NO_PAIRING);
+                             enable ? GAPBOND_PAIRING_MODE_INITIATE : GAPBOND_PAIRING_MODE_NO_PAIRING);
 #ifdef BADGE_SC
     if (!enable || result) sc_cancel();
 #endif
