@@ -12,7 +12,7 @@ The simulator builds with GCC on Linux or the Xcode Command Line Tools on macOS.
 
 ## Interactive preview
 
-Badge Studio lives in the separate badge-studio repository. It bundles the
+Badge Simulator lives in the separate badge-simulator repository. It bundles the
 host executable built here. Run `make test-live` to check both heaps.
 
 Run `build/sim preview` to exchange newline-delimited requests and responses.
