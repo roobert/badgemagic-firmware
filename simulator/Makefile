@@ -10,7 +10,7 @@ ROUNDS ?= 5000
 
 FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
 	legacyctrl ngctrl offlog pong power resource util xbm util/crc
-SIMULATOR = hardware sim tests random
+SIMULATOR = hardware sim tests random live
 
 CFLAGS = -std=gnu17 -g -O1
 ifeq ($(shell uname -s),Darwin)
@@ -52,3 +52,22 @@ clean:
 	rm -r $(BUILD)
 
 .PHONY: test random clean
+
+APP = $(BUILD)/BadgeSimulator.app
+.PHONY: app gui
+app: $(APP)/Contents/MacOS/BadgeSimulator
+
+$(APP)/Contents/MacOS/BadgeSimulator: App.m Info.plist $(BUILD)/sim
+	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
+	cp Info.plist $(APP)/Contents/
+	cp $(BUILD)/sim $(APP)/Contents/Resources/sim.new
+	mv -f $(APP)/Contents/Resources/sim.new $(APP)/Contents/Resources/sim
+	clang -fobjc-arc -Wall -framework Cocoa App.m -o $@
+	codesign --force --sign - $(APP)
+
+gui: app
+	open "$(abspath $(APP))"
+
+.PHONY: test-live
+test-live: $(PROGRAMS)
+	python3 test_live.py $(PROGRAMS)

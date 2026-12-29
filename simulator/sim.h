@@ -64,3 +64,5 @@ extern const struct test tests[];
 extern int turn;
 
 void random_test(int rounds, int seed);
+
+int live(void);
