@@ -27,6 +27,7 @@ void fb_displays(char *s, int len, int col, int row, uint16_t *fb)
 		s++;
 	}
 }
+#ifdef __riscv
 /*
  * Heap growth for malloc(). The default implementation never refuses a
  * request, so a too-large allocation runs into the stack and crashes the
@@ -51,3 +52,4 @@ void *_sbrk(ptrdiff_t incr)
 	heap_end += incr;
 	return prev;
 }
+#endif

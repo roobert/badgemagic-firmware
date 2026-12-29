@@ -231,6 +231,13 @@ LDFLAGS = $(MCU) -mno-save-restore -fmessage-length=0 -fsigned-char -ffunction-s
 # default action: build all
 all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET).bin
 
+# Dedicated output and fresh objects keep other hardware and slot flags out.
+.PHONY: b1144c
+b1144c:
+	$(MAKE) -B all BUILD_DIR=build/b1144c KEY_COUNT=2 LED_T_PB6=1 \
+		KEY1_ACTIVE_LOW=0 SWAP_KEYS=0 HARDWARE_REV1=0 HARDWARE_REV3=0 SLOT=
+
+
 
 #######################################
 # build the application

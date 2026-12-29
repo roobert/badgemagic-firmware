@@ -135,6 +135,11 @@ static void key1_scan(void)
 // Pin from the stored configuration, anything else than a valid one starts the search
 void btn_key1_set(uint8_t pin, uint8_t high)
 {
+#ifdef KEY1_ACTIVE_LOW
+	// Explicit upstream wiring overrides probing and any saved pin.
+	key1_use(KEY1_DEFAULT_PIN, false);
+	return;
+#endif
 	if (pin < 32 && ((1UL << pin) & (SCAN_PINS_A | SCAN_PINS_B)))
 		key1_use(1UL << pin, high != 0);
 	else
@@ -181,7 +186,7 @@ void btn_key1_wakeup(void)
 __HIGH_CODE
 int isPressed(int key)
 {
-	if (key != KEY1)
+	if (key != LEARNED_KEY)
 		return !GPIOB_ReadPortPin(KEY2_PIN);
 	if (!key1_mask)
 		return 0;

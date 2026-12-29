@@ -14,6 +14,15 @@ enum keys {
 
 #define KEY2_PIN (GPIO_Pin_22) // PB
 
+// PB22 remains the physical boot pin even when the menu controls swap.
+#ifdef SWAP_KEYS
+#define BOOT_KEY KEY1
+#define LEARNED_KEY KEY2
+#else
+#define BOOT_KEY KEY2
+#define LEARNED_KEY KEY1
+#endif
+
 /* The pin of KEY1 is found out at run time, see button.c. Numbers up to 15 are PA,
  * 16 and 17 are PB. */
 #define KEY1_UNKNOWN (0xFF)

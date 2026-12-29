@@ -25,8 +25,75 @@
 #include "ble/setup.h"
 #include "ble/profile.h"
 
+#ifdef OTA_ENABLED
+#include "ble/ota.h"
+#endif
+
 #include "usb/usb.h"
 #include "legacyctrl.h"
+
+#ifdef OTA_ENABLED
+// Image validity marker — IAP checks this to confirm valid firmware
+const uint32_t Address = 0xFFFFFFFF;
+__attribute__((aligned(4))) uint32_t Image_Flag __attribute__((section(".ImageFlag"))) = (uint32_t)&Address;
+
+// Current image slot tracker
+unsigned char CurrImageFlag = 0xff;
+
+// Whether ota_confirm_boot() has run this session, to avoid duplicate writes
+static uint8_t ota_confirmed = 0;
+static uint8_t ota_display_active = 0;
+
+static void ReadImageFlag(void)
+{
+	OTADataFlashInfo_t p_image_flash;
+	EEPROM_READ(OTA_DATAFLASH_ADD, &p_image_flash, 4);
+	CurrImageFlag = p_image_flash.ImageFlag;
+	if((CurrImageFlag != IMAGE_A_FLAG) && (CurrImageFlag != IMAGE_B_FLAG))
+		CurrImageFlag = IMAGE_A_FLAG;
+}
+
+/*********************************************************************
+ * @fn      ota_confirm_boot
+ *
+ * @brief   Marks the current boot as confirmed-good, per the direct-xip
+ *          revert scheme (see src/ble/ota.h, modeled after MCUboot's
+ *          revert mechanism: docs.mcuboot.com/design.html#direct-xip-ram-load-revert).
+ *
+ *          IAP sets BootPending before jumping into this slot. If APP
+ *          never reaches this call before the next reset, IAP treats
+ *          the previous boot as failed and reverts to the other slot.
+ *
+ *          Only writes to flash if not already confirmed, to avoid
+ *          unnecessary EEPROM wear on every boot.
+ *
+ * @return  none
+ *********************************************************************/
+static void ota_confirm_boot(void)
+{
+	OTADataFlashInfo_t info;
+	EEPROM_READ(OTA_DATAFLASH_ADD, (uint32_t *)&info, sizeof(info));
+
+	if (info.BootOK == BOOT_MARK_CONFIRMED) {
+		return; // already confirmed, nothing to do
+	}
+
+	uint8_t r_st, e_st, w_st;
+	uint8_t block_buf[16];
+
+	r_st = EEPROM_READ(OTA_DATAFLASH_ADD, (uint32_t *)&block_buf[0], 4);
+	e_st = EEPROM_ERASE(OTA_DATAFLASH_ADD, EEPROM_PAGE_SIZE);
+
+	info.BootOK      = BOOT_MARK_CONFIRMED;
+	info.BootPending = BOOT_MARK_UNCONFIRMED; // clear pending flag too
+
+	tmos_memcpy(block_buf, &info, sizeof(info));
+	w_st = EEPROM_WRITE(OTA_DATAFLASH_ADD, (uint32_t *)&block_buf[0], 4);
+
+	PRINT("ota_confirm_boot: flag=%02x ok=%02x r=%02x e=%02x w=%02x\n",
+		info.ImageFlag, info.BootOK, r_st, e_st, w_st);
+}
+#endif // OTA_ENABLED
 
 #define NEXT_STATE(v, min, max) \
 				(v)++; \
@@ -227,10 +294,14 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 	if (events & SCAN_BOOTLD_BTN) {
 		// Survives the reset. Still set with the key held all along means that
 		// the first way did not lead into the bootloader
+#ifdef __riscv
 		static __attribute__((section(".noinit"))) uint32_t tried;
-		if (!btn_held(KEY2))
+#else
+		static uint32_t tried;
+#endif
+		if (!btn_held(BOOT_KEY))
 			tried = 0;
-		if (btn_held(KEY2) > 2200) {
+		if (btn_held(BOOT_KEY) > 2200) {
 			if (tried != 0xB0071DAD) {
 				tried = 0xB0071DAD;
 				reset_to_bootloader();
@@ -261,7 +332,7 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 
 		return events ^ BLE_NEXT_STEP;
 	}
-	
+
 	if (events & CLOCK_TICK) {
 		disp_clock();
 		return events ^ CLOCK_TICK;
@@ -491,6 +562,35 @@ void clock_sync(uint8_t hour, uint8_t minute, uint8_t second)
     clock_offset = (now + 86400 - rtc_seconds()) % 86400;
 }
 
+#ifdef OTA_ENABLED
+void disp_ota_progress(uint8_t percent)
+{
+	if (!ota_display_active) {
+		stop_all_animation();
+		ota_display_active = 1;
+	}
+	if (percent > 100) percent = 100;
+
+	memset((void *)fb, 0, sizeof(fb));
+	fb_puts_small("UPDATING", 8, 6, 0);
+
+	char buf[5];
+	int len = 0;
+	if (percent >= 100) { buf[len++]='1'; buf[len++]='0'; buf[len++]='0'; }
+	else if (percent >= 10) { buf[len++]='0'+(percent/10); buf[len++]='0'+(percent%10); }
+	else { buf[len++]='0'+percent; }
+	buf[len++] = '%'; buf[len] = '\0';
+	fb_puts_small(buf, len, (LED_COLS - len * 4) / 2, 6);
+}
+
+void disp_ota_cancel(void)
+{
+	if (!ota_display_active) return;
+	ota_display_active = 0;
+	return_to_menu();
+}
+#endif // OTA_ENABLED
+
 static void disp_clock()
 {
     uint32_t t = (rtc_seconds() + clock_offset) % 86400;
@@ -596,7 +696,7 @@ static void menu_select(){
             // Both keys switch the badge on again, so shutting down while one is
             // held lets its bounce on release do just that. The pin of KEY1 was
             // found by the firmware, do not rely on it being released
-            for (int i = 0; isPressed(KEY2) || (isPressed(KEY1) && i < 500); i++)
+            for (int i = 0; isPressed(BOOT_KEY) || (isPressed(LEARNED_KEY) && i < 500); i++)
                 DelayMs(10);
             DelayMs(50);
             switch_off();
@@ -622,7 +722,7 @@ static void disp_stopwatch()
     buf[7] = '\0';
 
     memset(fb, 0, sizeof(fb));
-    fb_puts(buf, 7, 2, 2);  
+    fb_puts(buf, 7, 2, 2);
 }
 
 static void sw_startstop()
@@ -694,7 +794,7 @@ static void clock_submenu_select()
     }
 }
 
-static int security_submenu_sel = 0;  // 0 = ENABLE, 1 = DISABLE 
+static int security_submenu_sel = 0;  // 0 = ENABLE, 1 = DISABLE
 
 static void disp_security_submenu()
 {
@@ -870,11 +970,21 @@ void return_to_menu()
 
 static void disp_charging()
 {
+#ifdef OTA_ENABLED
+	uint32_t elapsed_ms = 0;
+#endif
 	int blink = 0;
 	while (1) {
 		if (!badge_cfg.ble_always_on)
 			btn_tick();
 		int percent = batt_raw2percent(batt_raw());
+
+#ifdef OTA_ENABLED
+		if (!ota_confirmed && elapsed_ms >= OTA_BOOT_CONFIRM_TIMEOUT_MS) {
+			ota_confirm_boot();
+			ota_confirmed = 1;
+		}
+#endif
 
 		// always-on: show the level once and start, even on the charger
 		if (charging_status() && !badge_cfg.ble_always_on) {
@@ -883,6 +993,9 @@ static void disp_charging()
 				fb_puts(VERSION_ABBR, sizeof(VERSION_ABBR), 16, 2);
 				fb_putchar(' ', 40, 2);
 			}
+#ifdef OTA_ENABLED
+			elapsed_ms += 500;
+#endif
 			blink = !blink;
 			DelayMs(500);
 		} else {
@@ -1000,8 +1113,11 @@ void handle_after_rx()
 
 int main()
 {
+#ifdef OTA_ENABLED
+	ReadImageFlag();
+#endif
 	SetSysClock(CLK_SOURCE_PLL_60MHz);
-	
+
 #ifdef DEBUG
 	debug_init(); // takes PA8 and PA9
 #endif
@@ -1037,6 +1153,12 @@ int main()
 	power_init();
 	btn_onKey1Found(key1_found);
 	disp_charging();
+#ifdef OTA_ENABLED
+	if (!ota_confirmed) {
+		ota_confirm_boot();
+		ota_confirmed = 1;
+	}
+#endif
 	xbm_t spl = {
 		.bits = &(badge_cfg.splash_bm_bits),
 		.w = badge_cfg.splash_bm_w,

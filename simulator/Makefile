@@ -13,6 +13,10 @@ FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
 SIMULATOR = hardware sim tests random
 
 CFLAGS = -std=gnu17 -g -O1
+ifeq ($(shell uname -s),Darwin)
+# macOS ucontext declarations and Clang's stricter callback diagnostics.
+CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-error=incompatible-function-pointer-types
+endif
 INCLUDES = -Istub -I. -I$(SRC) -I../CH5xx_ble_firmware_library/BLE
 VERSIONS = -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
 HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h)
