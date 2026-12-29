@@ -1,72 +1,29 @@
-### BLE Security (Optional PIN Authentication)
+# Bluetooth PIN modes
 
-This firmware includes an optional PIN-based authentication mechanism for the
-legacy profile. When enabled, the badge displays a 4-digit PIN on the LED matrix
-upon entering BT-PAIRING mode. A client must send this PIN before any bitmap
-transfer will be accepted.
+Use **SECURITY** on the badge. Tap to cycle through the choices and hold KEY1 to select on a two-key badge. On a four-key badge use KEY3 to select and KEY4 to go back.
 
-Security is **disabled by default**, preserving full backward compatibility with
-existing apps, libraries, and tools. It can be enabled via the badge's
-**SECURITY** menu.
+| Mode | Operation |
+| --- | --- |
+| DISABLED | Default on a new badge. Nearby clients can control the badge. |
+| DYNAMIC | Enter BT-PAIRING to display a new four-digit code. Entering again replaces the previous code. A restart clears the code. |
+| STATIC | The badge generates and displays four digits once and stores them in its configuration. Use SHOW PIN to see the code or NEW PIN to replace it. Leaving Static discards the code. |
 
-#### Authentication flow
+To recover locally, use SECURITY to select DISABLED or replace a Static PIN. Protect physical access to the badge. Previous configurations with PIN protection enabled migrate to Dynamic, and open badges stay open. Old firmware may reject the new configuration on downgrade.
 
-When security is enabled:
+## Badge Manager
 
-1. Put the badge in BT-PAIRING mode — a 4-digit PIN is shown on the display.
-2. Connect to the badge over BLE.
-3. Send the PIN as a single write to characteristic `0xFEE1` before any `wang`
-   packet:
+Connect to the intended badge, checking its short ID. For initial setup from Disabled, select SECURITY → ALLOW APP on the badge. For the next 30 seconds the connected client can set a mode once. A disconnect cancels that permission. Keep the badge connected to your own client while granting setup access. Alternatively, select the desired mode directly on the badge.
 
-| Byte  | Content                                                                |
-|-------|------------------------------------------------------------------------|
-| 0–3   | PIN digits as ASCII characters (e.g. `6512` → `0x36 0x35 0x31 0x32`)   |
-| 4–15  | Zero padding                                                           |
+On a protected badge, enter the current PIN to unlock remote settings. Changing modes or regenerating the PIN saves the current configuration and clears authorization. Manager disconnects after the change. Read a generated code on the badge. The Mac apps do not store PINs.
 
-4. If the PIN matches, all subsequent  transfers are accepted normally
-   for the duration of the connection.
-5. If the PIN does not match, the write is rejected and the transfer is blocked.
-6. If a `wang` packet is sent before a correct PIN, it is rejected.
+## Protocol
 
-#### Backward compatibility
+The badge supports a single peripheral connection. A successful PIN write authorizes that connection for both legacy uploads and next-generation commands, including streaming, power and configuration. Disconnecting clears authorization. Each new Dynamic code invalidates prior authorization. After five wrong PINs, wait 30 seconds before trying again. Reconnecting does not clear the cooldown.
 
-When security is **disabled** (default), the badge behaves identically to the
-original OEM firmware — `wang` transfers are accepted directly without any
-PIN. No changes are required in existing clients.
+- Read **F058** under **F055** for one byte. Values 0, 1 and 2 mean Disabled, Dynamic and Static. This read never returns the PIN.
+- Write four ASCII digits to **F058** with response to unlock. Preserve leading zeros. A rejected request returns an ATT error.
+- Write a single byte to **F058** to select a different mode. Value 3 regenerates a Static PIN. The badge requires physical setup permission when open or current authorization when protected.
+- For legacy clients, write four ASCII digits followed by twelve zero bytes to **FEE1** before the first upload. Once unlocked, send normal uploads without repeating the PIN. Clients without PIN support require Disabled mode.
+- Commands on **F057** require authorization when protected. Wrong PINs and expected PINs are excluded from USB diagnostics.
 
-When security is **enabled**, clients that do not implement the PIN flow will
-have their transfers rejected. The badge owner can also temporarily bypass the
-PIN for a single session by pressing **KEY4** while in BT-PAIRING mode — this
-allows legacy clients to connect without a PIN for that session only, reverting
-to secure mode on the next disconnect.
-
-#### Auth state lifecycle
-
-- A new PIN is generated each time BT-PAIRING mode is entered.
-- Auth state resets on every BLE disconnect — the PIN must be sent again on
-  reconnect.
-- The security setting (enabled/disabled) persists across reboots and is stored
-  in flash.
-
-#### Return codes
-
-A PIN write to `0xFEE1` returns:
-
-| Result                                         | ATT response                |
-|------------------------------------------------|-----------------------------|
-| PIN matched                                    | `SUCCESS` (`0x00`)          |
-| PIN wrong                                      | `ATT_ERR_UNLIKELY` (`0x0E`) |
-| Not a valid PIN attempt                        | `ATT_ERR_UNLIKELY` (`0x0E`) |
-| `wang` sent before PIN when security enabled   | `ATT_ERR_UNLIKELY` (`0x0E`) |
-
-#### Impact on third-party clients
-
-Third-party libraries and tools (e.g. Python, Rust, Go) are unaffected as long
-as the badge owner keeps security disabled (default). If security is enabled,
-clients need to:
-
-1. Detect the PIN prompt — the badge will reject the first `"wang"` write with
-   an error if security is on.
-2. Prompt the user to enter the PIN shown on the badge.
-3. Send the PIN packet to `0xFEE1` as described above.
-4. Retry the `wang` transfer.
+These controls deter casual interference. The PIN is sent over an unencrypted BLE link and the Static PIN is stored on the device. Do not reuse sensitive codes. This firmware does not enable Bluetooth bonding. The PIN does not protect USB, physical controls or the hardware bootloader.

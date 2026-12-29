@@ -3,6 +3,8 @@
  * invalid values which will make the badge broke.
  */
 #include "config.h"
+#include "security.h"
+#include <stddef.h>
 #include "button.h"
 #include "resource.h"
 #include "res/foss-asia-2.xbm"
@@ -20,6 +22,8 @@ badge_cfg_t badge_cfg;
 /* In case of first time firmware upgrading */
 void cfg_fallback()
 {
+	badge_cfg.version = CFG_PIN_VERSION;
+	badge_cfg.static_pin = UINT16_MAX;
 	badge_cfg.ble_always_on = 1; // unattended display, reachable without the menu
 	memcpy(badge_cfg.ble_devname, "LED Badge Magic\0\0\0\0", 20);
 	/* OEM app testing: */
@@ -54,7 +58,7 @@ int cfg_writeflash(uint16_t flash_offs, badge_cfg_t *cfg)
 	if (flash_offs + CFG_SIZE > EEPROM_MAX_SIZE) {
 		return -1;
 	}
-	cfg_update_crc(&badge_cfg);
+	cfg_update_crc(cfg);
 	// Data-Flash has to be erased before it can be written again
 	uint16_t start = flash_offs & ~(EEPROM_PAGE_SIZE - 1);
 	int ret = EEPROM_ERASE(start, EEPROM_MAX_SIZE - start);
@@ -69,7 +73,18 @@ int cfg_readflash(uint16_t flash_offs, badge_cfg_t *cfg)
 	if (ret)
 		return ret;
 
-	return crc_cal((uint8_t *)cfg, CFG_SIZE);
+	if (cfg->version == UINT16_MAX && cfg->static_pin == UINT16_MAX) {
+        // Original records had no prefix. Check the original CRC before migration.
+        size_t prefix = offsetof(badge_cfg_t, ble_always_on);
+        if (cfg->ble_security > PIN_DYNAMIC || crc_cal((uint8_t *)cfg + prefix, CFG_SIZE - prefix))
+            return -1;
+        cfg->version = CFG_PIN_VERSION;
+        cfg_update_crc(cfg);
+    }
+    if (cfg->version != CFG_PIN_VERSION || cfg->ble_security > PIN_STATIC ||
+        (cfg->ble_security == PIN_STATIC && cfg->static_pin > 9999))
+        return -1;
+    return crc_cal((uint8_t *)cfg, CFG_SIZE);
 }
 
 int cfg_readflash_def(badge_cfg_t *cfg)

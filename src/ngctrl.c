@@ -1,4 +1,5 @@
 #include "ngctrl.h"
+#include "security.h"
 
 #include "CH58xBLE_LIB.h"
 #include "CH583SFR.h"
@@ -132,7 +133,8 @@ uint8_t load_fallback_cfg(uint8_t *val, uint16_t len)
 {
 	PRINT(__func__);
 	PRINT("\n");
-	cfg_fallback(&badge_cfg);
+	if (badge_cfg.ble_security) return -1;
+	cfg_fallback();
 	return 0;
 }
 
@@ -229,6 +231,7 @@ const uint8_t (*cmd_lut[])(uint8_t *val, uint16_t len) = {
 
 uint8_t ng_parse(uint8_t *val, uint16_t len)
 {
+	if (!pin_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
 	if (len < 1) return bleInvalidRange;
 	uint8_t cmd = val[0];
 	PRINT("LUT_LEN: %02x \n", CMD_LUT_LEN);

@@ -71,9 +71,7 @@ The "mode" bytes are a combination of two 4 bit values. The high nibble describe
 
 #### Authentication (Optional)
 
-By default, BLE security is disabled (`SECURITY` -> `DISABLE` in the badge menu) and legacy data frames starting with `wang` are accepted directly without requiring a PIN, preserving full compatibility with the OEM protocol.
-
-When BLE security is enabled (`SECURITY` -> `ENABLE`), a 4-digit PIN is displayed on the badge upon entering `BT-PAIRING` mode. Clients must write this 4-digit PIN (as ASCII characters padded with zeros to 16 bytes) to `0xFEE1` before sending data frames; unauthenticated `wang` packets are rejected with `ATT_ERR_UNLIKELY` (`0x0E`). Authorization remains active for the duration of the BLE connection and resets upon disconnect. See [BLE Security](src/BLEsecurity.md) for full details.
+Disabled accepts uploads directly. Dynamic and Static require the current PIN once per BLE connection. Legacy clients write four ASCII digits followed by twelve zero bytes to FEE1 before starting an upload. See [Bluetooth PIN modes](src/BLEsecurity.md) for setup, recovery and protocol details.
 
 ### Next-Gen profile
 
@@ -87,7 +85,8 @@ When BLE security is enabled (`SECURITY` -> `ENABLE`), a 4-digit PIN is displaye
 - Characteristic: 0xF056 (128-bit equivalent:
   0000f056-0000-1000-8000-00805f9b34fb)
   - Notify property: to return error codes
-  - Read property: to be implemented
+  - Read property: previous result when available
+- Characteristic F058 reads the current PIN mode and accepts authentication or mode changes. Protected badges require authentication before F057 commands.
 
 #### Protocol
 
@@ -122,7 +121,7 @@ Parameters:
   the [save_cfg](#save_cfg) command to save this config.
 - Disable resetting after uploading is done: `[0x01, 0x01]`. Note: call
   the [save_cfg](#save_cfg) command to save this config.
-- Power off: `0x02`.
+- Restart: `0x02`.
 
 Returns:
 

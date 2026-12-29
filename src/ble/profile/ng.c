@@ -4,6 +4,8 @@
 
 #include "../../power.h"
 #include "../../ngctrl.h"
+#include "../../security.h"
+#include "../../config.h"
 #include "../../debug.h"
 
 static const uint16_t ServiceUUID = 0xF055;
@@ -19,6 +21,10 @@ static uint8_t RxCharProps = GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 #define RxCharVal TxCharVal
 static gattCharCfg_t TxCCCD[1];
 
+static const uint16_t PinUUID = 0xF058;
+static uint8_t PinProps = GATT_PROP_READ | GATT_PROP_WRITE;
+static uint8_t PinStatus;
+
 static gattAttribute_t attr_table[] = {
 	ATTR_DECLAR(primaryServiceUUID, 2, GATT_PERMIT_READ, &service),
 
@@ -28,6 +34,9 @@ static gattAttribute_t attr_table[] = {
 	CHAR_DECLAR(&TxCharProps),
 	CHAR_VAL_DECLAR(&TxCharUUID, 2, GATT_PERMIT_READ, TxCharVal),
 	ATTR_DECLAR(clientCharCfgUUID, 2, GATT_PERMIT_READ | GATT_PERMIT_WRITE, TxCCCD),
+
+	CHAR_DECLAR(&PinProps),
+	CHAR_VAL_DECLAR(&PinUUID, 2, GATT_PERMIT_READ | GATT_PERMIT_WRITE, &PinStatus),
 };
 
 #define notiAttr attr_table[4]
@@ -50,6 +59,10 @@ static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 		return ret;
 	}
 
+	if (uuid == PinUUID) {
+		if (offset) return ATT_ERR_INVALID_OFFSET;
+		return pin_write(pValue, len) ? ATT_ERR_UNLIKELY : SUCCESS;
+	}
 	if (uuid == RxCharUUID) {
 		return ng_parse(pValue, len);
 	}
@@ -72,7 +85,14 @@ static bStatus_t read_handler(uint16_t connHandle, gattAttribute_t *pAttr,
 		return SUCCESS;
 	}
 
+	if (uuid == PinUUID) {
+		if (offset || !maxLen) return ATT_ERR_INVALID_OFFSET;
+		*pLen = 1;
+		pValue[0] = badge_cfg.ble_security;
+		return SUCCESS;
+	}
 	if (uuid == TxCharUUID) {
+		if (!pin_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
 		uint16_t valid = MIN(TxLen, sizeof(TxCharVal));
 		if (offset > valid)
 			return ATT_ERR_INVALID_OFFSET;

@@ -31,6 +31,7 @@
 
 #include "usb/usb.h"
 #include "legacyctrl.h"
+#include "security.h"
 
 #ifdef OTA_ENABLED
 // Image validity marker — IAP checks this to confirm valid firmware
@@ -175,7 +176,6 @@ static void disp_stopwatch();
 void return_to_menu();
 static void enter_games_submenu(void);
 static void enter_security_submenu();
-static void bt_pairing_bypass();
 
 __HIGH_CODE
 static void bm_transition()
@@ -659,26 +659,18 @@ static void menu_select(){
 			btn_onOnePress(KEY2, NULL);
 			btn_onLongPress(KEY1, NULL);
 			btn_onLongPress(KEY2, return_to_menu);
-			if (badge_cfg.ble_security) {
-				menu_idle_stop(); // the PIN has to be typed in first
-				uint16_t auth_code = tmos_rand() % 10000;
-				legacy_set_auth_code(auth_code);
-				ble_enable_advertise();
-		#if HW_KEY_COUNT == 4
-				auxbtn_onOnePress(KEY4, bt_pairing_bypass);
-		#else
-				btn_onLongPress(KEY1, bt_pairing_bypass);
-		#endif
-				disp_auth_code(auth_code);
-			} else {
-				ble_enable_advertise();
-				start_ble_animation();
-		#if HW_KEY_COUNT == 4
-				auxbtn_onOnePress(KEY4, return_to_menu);
-		#else
-				btn_onLongPress(KEY1, return_to_menu);
-		#endif
-			}
+            ble_enable_advertise();
+#if HW_KEY_COUNT == 4
+            auxbtn_onOnePress(KEY4, return_to_menu);
+#else
+            btn_onLongPress(KEY1, return_to_menu);
+#endif
+            if (badge_cfg.ble_security) {
+                menu_idle_stop();
+                disp_auth_code(pin_pairing());
+            } else {
+                start_ble_animation();
+            }
 			break;
         case MENU_IDX_CLOCK:
             enter_clock_submenu();
@@ -794,57 +786,85 @@ static void clock_submenu_select()
     }
 }
 
-static int security_submenu_sel = 0;  // 0 = ENABLE, 1 = DISABLE
+enum { SHOW_PIN = 3, NEW_PIN, ALLOW_APP, SECURITY_BACK, SECURITY_ITEMS };
+static const char *security_labels[] = {
+    "DISABLED", "DYNAMIC", "STATIC", "SHOW PIN", "NEW PIN", "ALLOW APP", "BACK"
+};
+static int security_submenu_sel;
 
-static void disp_security_submenu()
+static void security_result(const char *text)
 {
+    return_to_menu();
     memset(fb, 0, sizeof(fb));
-    if (security_submenu_sel == 0)
-        fb_putchar_small('>', 0, 0);
+    if (text)
+        fb_puts_small((char *)text, strlen(text), 2, 3);
     else
-        fb_putchar_small('>', 0, 6);
-
-    fb_puts_small("ENABLE", 6, 4, 0);
-    fb_puts_small("DISABLE", 7, 4, 6);
+        disp_auth_code(badge_cfg.static_pin);
     menu_idle_start();
 }
 
-static void security_submenu_nav()
+void pin_display_result(void)
 {
-    security_submenu_sel ^= 1;
+    streaming_enabled = 0;
+    switch (badge_cfg.ble_security) {
+    case PIN_STATIC: security_result(NULL); break;
+    case PIN_DYNAMIC: security_result("DYNAMIC"); break;
+    default: security_result("DISABLED"); break;
+    }
+}
+
+static void disp_security_submenu(void)
+{
+    memset(fb, 0, sizeof(fb));
+    fb_puts_small("SECURITY", 8, 4, 0);
+    fb_putchar_small('>', 0, 6);
+    const char *label = security_labels[security_submenu_sel];
+    fb_puts_small((char *)label, strlen(label), 4, 6);
+    menu_idle_start();
+}
+
+static void security_submenu_nav(void)
+{
+    do {
+        security_submenu_sel = (security_submenu_sel + 1) % SECURITY_ITEMS;
+    } while (((security_submenu_sel == SHOW_PIN || security_submenu_sel == NEW_PIN)
+               && badge_cfg.ble_security != PIN_STATIC) ||
+             (security_submenu_sel == ALLOW_APP && badge_cfg.ble_security != PIN_DISABLED));
     disp_security_submenu();
 }
 
-static void security_submenu_select()
+static void security_submenu_select(void)
 {
-    badge_cfg.ble_security = (security_submenu_sel == 0) ? 1 : 0;
-    cfg_writeflash_def(&badge_cfg);
-    return_to_menu();
+    switch (security_submenu_sel) {
+    case SECURITY_BACK:
+        return_to_menu();
+        return;
+    case ALLOW_APP:
+        pin_allow_setup();
+        security_result("READY 30S");
+        return;
+    case SHOW_PIN:
+        security_result(NULL);
+        return;
+    default:
+        if (pin_configure(security_submenu_sel == NEW_PIN ? PIN_REGENERATE : security_submenu_sel))
+            security_result("SAVE ERROR");
+        else
+            pin_display_result();
+    }
 }
 
-static void bt_pairing_bypass()
-{
-    legacy_bypass_auth();       // skip auth for this session
-#if HW_KEY_COUNT == 4
-    auxbtn_onOnePress(KEY4, return_to_menu);  // restore KEY4 to normal
-#else
-    btn_onLongPress(KEY1, return_to_menu);    // restore KEY1 long-press to normal
-#endif
-    start_ble_animation();      // drop PIN display, show BT animation
-}
-
-static void enter_security_submenu()
+static void enter_security_submenu(void)
 {
     stop_all_animation();
-    // cursor starts on current state
-    security_submenu_sel = badge_cfg.ble_security ? 0 : 1;
-    btn_onOnePress(KEY1, security_submenu_nav);   // navigate up/down
-    btn_onOnePress(KEY2, security_submenu_nav);   // navigate up/down
+    security_submenu_sel = badge_cfg.ble_security;
+    btn_onOnePress(KEY1, security_submenu_nav);
+    btn_onOnePress(KEY2, security_submenu_nav);
 #if HW_KEY_COUNT == 4
-    auxbtn_onOnePress(KEY3, security_submenu_select);  // confirm
-    auxbtn_onOnePress(KEY4, return_to_menu);           // cancel
+    auxbtn_onOnePress(KEY3, security_submenu_select);
+    auxbtn_onOnePress(KEY4, return_to_menu);
 #else
-    btn_onLongPress(KEY1, security_submenu_select);    // confirm
+    btn_onLongPress(KEY1, security_submenu_select);
     btn_onLongPress(KEY2, badge_cfg.ble_always_on ? security_submenu_select : return_to_menu);
 #endif
     disp_security_submenu();

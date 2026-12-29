@@ -6,20 +6,7 @@
 #include "config.h"
 #include "CH58x_common.h"
 #include "usb/usb.h"
-
-static uint16_t auth_code = 0xFFFF; // no code shown yet, nothing matches
-static uint8_t  authorized = 0;
-
-void legacy_set_auth_code(uint16_t code)
-{
-	auth_code  = code;
-	authorized = 0;
-}
-
-void legacy_reset_auth()
-{
-	authorized = 0;
-}
+#include "security.h"
 
 /* One fixed buffer for the message coming in, over Bluetooth or USB. The packets
  * are always full, so the last one may reach past the end of the message. */
@@ -78,44 +65,12 @@ int legacy_ble_rx(uint8_t *val, uint16_t len)
 		return -1;
 	}
 
-	if (badge_cfg.ble_security && !authorized) {
-		if (!memcmp(val, "wang", 4)) {
-			char buf[32];
-			int blen = snprintf(buf, sizeof(buf), "BLE: rejected - not authed\n");
-			cdc_tx_poll((uint8_t *)buf, blen, 10);
-			return -4;
-		}
-
-		if (len >= 4
-			&& val[0] >= '0' && val[0] <= '9'
-			&& val[1] >= '0' && val[1] <= '9'
-			&& val[2] >= '0' && val[2] <= '9'
-			&& val[3] >= '0' && val[3] <= '9')
-		{
-			uint16_t attempt = (val[0] - '0') * 1000
-			                 + (val[1] - '0') * 100
-			                 + (val[2] - '0') * 10
-			                 + (val[3] - '0');
-
-			if (attempt == auth_code) {
-				authorized = 1;
-				char buf[32];
-				int blen = snprintf(buf, sizeof(buf), "BLE: auth OK\n");
-				cdc_tx_poll((uint8_t *)buf, blen, 10);
-				return 0;
-			} else {
-				char buf[48];
-				int blen = snprintf(buf, sizeof(buf), "BLE: wrong code got=%04d exp=%04d\n", attempt, auth_code);
-				cdc_tx_poll((uint8_t *)buf, blen, 10);
-				return -5;
-			}
-		}
-
-		char buf[32];
-		int blen = snprintf(buf, sizeof(buf), "BLE: invalid code attempt\n");
-		cdc_tx_poll((uint8_t *)buf, blen, 10);
-		return -5;
-	}
+    if (!pin_authorized()) {
+        for (int i = 4; i < LEGACY_TRANSFER_WIDTH; i++)
+            if (val[i])
+                return -4;
+        return pin_authenticate(val);
+    }
 
 	int ret = rx_add(RX_BLE, val, len);
 
@@ -152,7 +107,9 @@ int legacy_usb_rx(uint8_t *buf, uint16_t len)
 	return 0;
 }
 
-void legacy_bypass_auth()
+void legacy_reset_auth(void)
 {
-    authorized = 1;   // skip auth entirely if KEY4 is pressed
+    pin_disconnect();
+    if (rx_from == RX_BLE)
+        rx_from = RX_NONE;
 }

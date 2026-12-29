@@ -373,7 +373,9 @@ void TMOS_SystemProcess(void)
 
 uint8_t *tmos_msg_receive(tmosTaskID task) { (void)task; return NULL; }
 bStatus_t tmos_msg_deallocate(uint8_t *msg) { (void)msg; return 0; }
-uint32_t tmos_rand(void) { return rand(); }
+uint32_t TMOS_GetSystemClock(void) { return now / 625; }
+uint32_t last_random;
+uint32_t tmos_rand(void) { return last_random = rand(); }
 void tmos_memcpy(void *to, const void *from, uint32_t len) { memcpy(to, from, len); }
 void tmos_memset(void *to, uint8_t value, uint32_t len) { memset(to, value, len); }
 

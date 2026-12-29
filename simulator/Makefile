@@ -9,7 +9,7 @@ SEED ?= 1
 ROUNDS ?= 5000
 
 FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
-	legacyctrl ngctrl offlog pong power resource util xbm util/crc
+	legacyctrl security ngctrl offlog pong power resource util xbm util/crc
 SIMULATOR = hardware sim tests random live
 
 CFLAGS = -std=gnu17 -g -O1

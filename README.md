@@ -4,6 +4,8 @@
 
 Hardware details and information to build an open firmware for Bluetooth LED badges, compatible with [Badge Magic app](https://github.com/fossasia/badgemagic-app)
 
+See [Bluetooth PIN modes](src/BLEsecurity.md) for Static, Dynamic and Disabled setup and recovery.
+
 ## Supported Hardware
 
 > **Warning: Flashing this firmware on an unsupported badge can brick it permanently.**

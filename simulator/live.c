@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <time.h>
 #include "sim.h"
+#include "security.h"
 #include "font.h"
 
 static bool export_packets;
@@ -48,7 +49,7 @@ static int upload(const char *text, int animation, int pin)
 		}
 		n *= 6;
 	}
-	if (badge_cfg.ble_security && pin >= 0 && pin <= 9999) {
+	if (!pin_authorized() && pin >= 0 && pin <= 9999) {
 		uint8_t code[LEGACY_TRANSFER_WIDTH] = {0};
 		snprintf((char *)code, sizeof(code), "%04d", pin);
 		if (legacy_ble_rx(code, sizeof(code)))
@@ -74,7 +75,7 @@ enum { REBOOT = 10, WAKE1, WAKE2, FRESH };
 static void frame(int result, bool upload_ok)
 {
 	int state = seen.power_off ? 6 : seen.bootloader ? 7 : seen.restart ? 8 : mode;
-	printf("%d %d %d %d %d ", state, result, badge_cfg.ble_security, heap_peak(), heap_errors());
+	printf("%d %d %d %d %d ", state, result, pin_authorized() ? 0 : badge_cfg.ble_security, heap_peak(), heap_errors());
 	for (int i = 0; i < LED_COLS; i++) {
 		unsigned bits = fb[i] & 0x7ff;
 		if (state == 6 || state == 8) bits = 0;
