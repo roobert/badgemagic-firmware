@@ -60,3 +60,13 @@ def preview(program):
 
 for executable in sys.argv[1:]:
     preview(executable)
+
+for program in sys.argv[1:]:
+    frames = ''.join((pixel + '000' * 43) * 8 for pixel in ('001', '002', '004'))
+    output = subprocess.check_output([program, 'preview'], text=True, timeout=5,
+        input=f'500 0 10 -1 {frames}\n500 0 10 -1 {frames[:264]}\n')
+    good, bad = output.splitlines()
+    data = bytes.fromhex(good.split()[6])
+    assert data[8:11] == b'uuu' and data[16:22] == b'\x00,' * 3
+    assert all(data[64 + i * 44 * 11 + i] == 128 for i in range(3))
+    assert bad.split()[1] == '-1'

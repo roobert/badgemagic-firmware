@@ -30,10 +30,12 @@ static int upload(const char *text, int animation, int pin)
 {
 	uint16_t columns[BM_RAM_COLS];
 	int n = strlen(text);
-	bool image = animation == 9;
+	// Mode 10 carries three equal animation slots, selected slot first.
+	int slots = animation == 10 ? 3 : 1;
+	bool image = animation == 9 || slots == 3;
 	if (image) {
 		n = decode_columns(text, columns);
-		if (n < 0 || (n > LED_COLS && n % 8)) return -1;
+		if (n < 0 || (n > LED_COLS && n % (8 * slots)) || (slots == 3 && n % (LED_COLS * slots))) return -1;
 		animation = n == LED_COLS ? FIXED : ANIMATION;
 	} else {
 		if (!n || n > BM_RAM_COLS / 6 || animation < LEFT || animation > LASER)
@@ -53,8 +55,11 @@ static int upload(const char *text, int animation, int pin)
 			return -5;
 	}
 	message_start(&m);
-	message_add(&m, animation, columns, n);
-	if (image && animation == ANIMATION) m.data[8] = (7 << 4) | ANIMATION;
+	for (int i = 0; i < slots; i++) {
+		message_add(&m, animation, columns + i * (n / slots), n / slots);
+		if (image && animation == ANIMATION)
+			m.data[8 + i] = (7 << 4) | ANIMATION;
+	}
 	data_legacy_t *header = (data_legacy_t *)m.data;
 	time_t t = time(NULL);
 	struct tm *clock = localtime(&t);
