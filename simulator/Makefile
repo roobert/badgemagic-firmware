@@ -53,26 +53,6 @@ clean:
 
 .PHONY: test random clean
 
-APP = $(BUILD)/BadgeSimulator.app
-.PHONY: app gui
-app: $(APP)/Contents/MacOS/BadgeSimulator
-
-$(APP)/Contents/MacOS/BadgeSimulator: App.m Bluetooth.h Bluetooth.m Artwork.h Artwork.m USB.h USB.m Info.plist $(BUILD)/sim
-	mkdir -p $(APP)/Contents/MacOS $(APP)/Contents/Resources
-	cp Info.plist $(APP)/Contents/
-	cp $(BUILD)/sim $(APP)/Contents/Resources/sim.new
-	mv -f $(APP)/Contents/Resources/sim.new $(APP)/Contents/Resources/sim
-	clang -fobjc-arc -Wall -framework Cocoa -framework CoreBluetooth -framework UniformTypeIdentifiers -framework ImageIO App.m Bluetooth.m Artwork.m USB.m -o $@
-	codesign --force --sign - $(APP)
-
-gui: app
-	open "$(abspath $(APP))"
-
 .PHONY: test-live
 test-live: $(PROGRAMS)
 	python3 test_live.py $(PROGRAMS)
-
-.PHONY: test-devices
-test-devices: $(BUILD)/sim
-	clang -fobjc-arc -Wall -framework Cocoa -framework CoreBluetooth -framework UniformTypeIdentifiers -framework ImageIO test_devices.m Artwork.m -o $(BUILD)/test-devices
-	printf '500 0 4 -1 BADGE\n' | $(BUILD)/sim preview | cut -d' ' -f7 | $(BUILD)/test-devices
