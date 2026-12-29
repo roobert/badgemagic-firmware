@@ -114,7 +114,7 @@ static void random_message(void)
 		count.compared++;
 	}
 	if (rand() % 2)
-		legacy_reset_auth(); // disconnected
+		legacy_disconnect(); // disconnected
 }
 
 static void random_keys(void)
@@ -167,7 +167,7 @@ void random_test(int rounds, int seed)
 	check(mode == NORMAL && shows(1), "and displayed");
 	run(12000);
 	check(shows(1), "and stays");
-	printf("seed %d: %d messages compared, %d too large, %d without the PIN, %d cut off, "
+	printf("seed %d: %d messages compared, %d too large, %d without a trusted link, %d cut off, "
 			"heap peak %d bytes, %d failures\n", seed, count.compared, count.too_large,
 			count.without_pin, count.cut_off, heap_peak(), failures);
 }

@@ -71,7 +71,7 @@ The "mode" bytes are a combination of two 4 bit values. The high nibble describe
 
 #### Authentication (Optional)
 
-Disabled accepts uploads directly. Dynamic and Static require the current PIN once per BLE connection. Legacy clients write four ASCII digits followed by twelve zero bytes to FEE1 before starting an upload. See [Bluetooth PIN modes](src/BLEsecurity.md) for setup, recovery and protocol details.
+The badge accepts uploads in Disabled mode or over a trusted connection in Paired mode. See [Bluetooth security](src/BLEsecurity.md).
 
 ### Next-Gen profile
 
@@ -86,7 +86,7 @@ Disabled accepts uploads directly. Dynamic and Static require the current PIN on
   0000f056-0000-1000-8000-00805f9b34fb)
   - Notify property: to return error codes
   - Read property: previous result when available
-- Characteristic F058 reads the current PIN mode and accepts authentication or mode changes. Protected badges require authentication before F057 commands.
+- Read F058 before using F057. The response is 0x10 for Disabled or 0x11 for Paired. Writes to F058 are unsupported.
 
 #### Protocol
 

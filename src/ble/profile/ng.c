@@ -21,9 +21,9 @@ static uint8_t RxCharProps = GATT_PROP_WRITE | GATT_PROP_WRITE_NO_RSP;
 #define RxCharVal TxCharVal
 static gattCharCfg_t TxCCCD[1];
 
-static const uint16_t PinUUID = 0xF058;
-static uint8_t PinProps = GATT_PROP_READ | GATT_PROP_WRITE;
-static uint8_t PinStatus;
+static const uint16_t SecurityUUID = 0xF058;
+static uint8_t SecurityProps = GATT_PROP_READ;
+static uint8_t SecurityStatus;
 
 static gattAttribute_t attr_table[] = {
 	ATTR_DECLAR(primaryServiceUUID, 2, GATT_PERMIT_READ, &service),
@@ -35,8 +35,8 @@ static gattAttribute_t attr_table[] = {
 	CHAR_VAL_DECLAR(&TxCharUUID, 2, GATT_PERMIT_READ, TxCharVal),
 	ATTR_DECLAR(clientCharCfgUUID, 2, GATT_PERMIT_READ | GATT_PERMIT_WRITE, TxCCCD),
 
-	CHAR_DECLAR(&PinProps),
-	CHAR_VAL_DECLAR(&PinUUID, 2, GATT_PERMIT_READ | GATT_PERMIT_WRITE, &PinStatus),
+	CHAR_DECLAR(&SecurityProps),
+	CHAR_VAL_DECLAR(&SecurityUUID, 2, GATT_PERMIT_READ, &SecurityStatus),
 };
 
 #define notiAttr attr_table[4]
@@ -52,6 +52,7 @@ static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 	}
 	
 	uint16_t uuid = BUILD_UINT16(pAttr->type.uuid[0], pAttr->type.uuid[1]);
+	if (!security_authorized()) return ATT_ERR_INSUFFICIENT_AUTHEN;
 	if(uuid == GATT_CLIENT_CHAR_CFG_UUID) {
 		bStatus_t ret = GATTServApp_ProcessCCCWriteReq(connHandle, pAttr, pValue, len,
 				offset, GATT_CLIENT_CFG_NOTIFY);
@@ -59,10 +60,7 @@ static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 		return ret;
 	}
 
-	if (uuid == PinUUID) {
-		if (offset) return ATT_ERR_INVALID_OFFSET;
-		return pin_write(pValue, len) ? ATT_ERR_UNLIKELY : SUCCESS;
-	}
+
 	if (uuid == RxCharUUID) {
 		return ng_parse(pValue, len);
 	}
@@ -79,20 +77,20 @@ static bStatus_t read_handler(uint16_t connHandle, gattAttribute_t *pAttr,
 	}
 
 	uint16_t uuid = BUILD_UINT16(pAttr->type.uuid[0], pAttr->type.uuid[1]);
+	if (!security_authorized()) return ATT_ERR_INSUFFICIENT_AUTHEN;
 	if(uuid == GATT_CLIENT_CHAR_CFG_UUID) {
 		*pLen = 2;
 		tmos_memcpy(pValue, pAttr->pValue, *pLen);
 		return SUCCESS;
 	}
 
-	if (uuid == PinUUID) {
+	if (uuid == SecurityUUID) {
 		if (offset || !maxLen) return ATT_ERR_INVALID_OFFSET;
 		*pLen = 1;
-		pValue[0] = badge_cfg.ble_security;
+		pValue[0] = 0x10 | badge_cfg.ble_security;
 		return SUCCESS;
 	}
 	if (uuid == TxCharUUID) {
-		if (!pin_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
 		uint16_t valid = MIN(TxLen, sizeof(TxCharVal));
 		if (offset > valid)
 			return ATT_ERR_INVALID_OFFSET;
@@ -151,6 +149,7 @@ static uint8 isNotifyEnabled(uint16 connHandle)
  */
 bStatus_t ng_notify(uint8_t *val, uint8_t len)
 {
+	if (!security_authorized()) return bleIncorrectMode;
 	if(!isNotifyEnabled(TxCCCD->connHandle)) {
 		PRINT("ble: ng_notify() notify is not enabled\n");
 		return bleIncorrectMode;

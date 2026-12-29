@@ -364,7 +364,7 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 
 void ble_setup()
 {
-	ble_hardwareInit();
+	if (ble_hardwareInit()) return;
 	tmos_clockInit();
 
 	peripheral_init();
@@ -533,16 +533,16 @@ static void fb_puts_small(char *s, int len, int col, int row)
     }
 }
 
-static void disp_auth_code(uint16_t code)
+void security_display(uint32_t key)
 {
-	memset(fb, 0, sizeof(fb));
-	char buf[5];
-	buf[0] = '0' + (code / 1000) % 10;
-	buf[1] = '0' + (code / 100)  % 10;
-	buf[2] = '0' + (code / 10)   % 10;
-	buf[3] = '0' + (code)        % 10;
-	buf[4] = '\0';
-	fb_puts(buf, 4, 8, 2);   // centered on 44-col display, row 2
+    char digits[7];
+    for (int i = 5; i >= 0; --i) {
+        digits[i] = '0' + key % 10;
+        key /= 10;
+    }
+    digits[6] = 0;
+    memset(fb, 0, sizeof(fb));
+    fb_puts(digits, 6, 4, 2);
 }
 
 // The BLE stack runs on the RTC, setting it drops the connection. So the RTC is
@@ -665,9 +665,14 @@ static void menu_select(){
 #else
             btn_onLongPress(KEY1, return_to_menu);
 #endif
-            if (badge_cfg.ble_security) {
+            if (badge_cfg.ble_security == SECURITY_PAIRED) {
+                if (security_enroll()) {
+                    security_message("BUSY");
+                    break;
+                }
                 menu_idle_stop();
-                disp_auth_code(pin_pairing());
+                memset(fb, 0, sizeof(fb));
+                fb_puts_small("PAIR 60S", 8, 6, 3);
             } else {
                 start_ble_animation();
             }
@@ -786,31 +791,19 @@ static void clock_submenu_select()
     }
 }
 
-enum { SHOW_PIN = 3, NEW_PIN, ALLOW_APP, SECURITY_BACK, SECURITY_ITEMS };
+enum { PAIR_NEW = 2, FORGET_ALL, SECURITY_BACK, SECURITY_ITEMS };
 static const char *security_labels[] = {
-    "DISABLED", "DYNAMIC", "STATIC", "SHOW PIN", "NEW PIN", "ALLOW APP", "BACK"
+    "DISABLED", "PAIRED", "PAIR NEW", "FORGET ALL", "BACK"
 };
 static int security_submenu_sel;
 
-static void security_result(const char *text)
-{
-    return_to_menu();
-    memset(fb, 0, sizeof(fb));
-    if (text)
-        fb_puts_small((char *)text, strlen(text), 2, 3);
-    else
-        disp_auth_code(badge_cfg.static_pin);
-    menu_idle_start();
-}
-
-void pin_display_result(void)
+void security_message(const char *text)
 {
     streaming_enabled = 0;
-    switch (badge_cfg.ble_security) {
-    case PIN_STATIC: security_result(NULL); break;
-    case PIN_DYNAMIC: security_result("DYNAMIC"); break;
-    default: security_result("DISABLED"); break;
-    }
+    return_to_menu();
+    memset(fb, 0, sizeof(fb));
+    fb_puts_small((char *)text, strlen(text), 2, 3);
+    menu_idle_start();
 }
 
 static void disp_security_submenu(void)
@@ -827,9 +820,8 @@ static void security_submenu_nav(void)
 {
     do {
         security_submenu_sel = (security_submenu_sel + 1) % SECURITY_ITEMS;
-    } while (((security_submenu_sel == SHOW_PIN || security_submenu_sel == NEW_PIN)
-               && badge_cfg.ble_security != PIN_STATIC) ||
-             (security_submenu_sel == ALLOW_APP && badge_cfg.ble_security != PIN_DISABLED));
+    } while ((security_submenu_sel == PAIR_NEW || security_submenu_sel == FORGET_ALL)
+             && badge_cfg.ble_security != SECURITY_PAIRED);
     disp_security_submenu();
 }
 
@@ -839,18 +831,18 @@ static void security_submenu_select(void)
     case SECURITY_BACK:
         return_to_menu();
         return;
-    case ALLOW_APP:
-        pin_allow_setup();
-        security_result("READY 30S");
+    case PAIR_NEW:
+        menu_cursor = MENU_IDX_BLE;
+        menu_select();
         return;
-    case SHOW_PIN:
-        security_result(NULL);
+    case FORGET_ALL:
+        security_message(security_forget() ? "BUSY" : "FORGOTTEN");
         return;
     default:
-        if (pin_configure(security_submenu_sel == NEW_PIN ? PIN_REGENERATE : security_submenu_sel))
-            security_result("SAVE ERROR");
+        if (security_select(security_submenu_sel))
+            security_message("ERROR");
         else
-            pin_display_result();
+            security_message(badge_cfg.ble_security ? "PAIRED" : "DISABLED");
     }
 }
 
@@ -965,6 +957,10 @@ static void enter_games_submenu(void)
 
 void return_to_menu()
 {
+    if (security_window()) {
+        security_close();
+        radio_disconnect();
+    }
     games_stop();
     stop_all_animation();
     tmos_stop_task(common_taskid, CLOCK_TICK);
@@ -1211,6 +1207,7 @@ int main()
 	}
 	while (1) {
 		TMOS_SystemProcess();
+        security_poll();
 		watchdog_feed();
 	}
 }

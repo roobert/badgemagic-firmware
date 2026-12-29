@@ -84,6 +84,7 @@ src/security.c \
 src/legacyctrl.c \
 src/util/crc.c \
 src/ngctrl.c \
+src/ble/bonds.c \
 src/ble/setup.c \
 src/ble/peripheral.c \
 src/data.c \

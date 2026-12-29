@@ -231,7 +231,7 @@ const uint8_t (*cmd_lut[])(uint8_t *val, uint16_t len) = {
 
 uint8_t ng_parse(uint8_t *val, uint16_t len)
 {
-	if (!pin_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
+	if (!security_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
 	if (len < 1) return bleInvalidRange;
 	uint8_t cmd = val[0];
 	PRINT("LUT_LEN: %02x \n", CMD_LUT_LEN);

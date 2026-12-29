@@ -65,12 +65,7 @@ int legacy_ble_rx(uint8_t *val, uint16_t len)
 		return -1;
 	}
 
-    if (!pin_authorized()) {
-        for (int i = 4; i < LEGACY_TRANSFER_WIDTH; i++)
-            if (val[i])
-                return -4;
-        return pin_authenticate(val);
-    }
+    if (!security_authorized()) return -4;
 
 	int ret = rx_add(RX_BLE, val, len);
 
@@ -107,9 +102,8 @@ int legacy_usb_rx(uint8_t *buf, uint16_t len)
 	return 0;
 }
 
-void legacy_reset_auth(void)
+void legacy_disconnect(void)
 {
-    pin_disconnect();
     if (rx_from == RX_BLE)
         rx_from = RX_NONE;
 }

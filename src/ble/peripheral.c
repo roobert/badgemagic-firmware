@@ -1,6 +1,7 @@
 #include "CH58xBLE_LIB.h"
 #include "setup.h"
 #include "../config.h"
+#include "bonds.h"
 #ifdef OTA_ENABLED
 #include "ota.h"
 #include "profile/OTAprofile.h"
@@ -145,6 +146,7 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 		return;
 	}
 	conn_list.connHandle = e->connectionHandle;
+	bonds_connected(e->connectionHandle);
 	conn_list.connInterval = e->connInterval;
 	conn_list.connSlaveLatency = e->connLatency;
 	conn_list.connTimeout = e->connTimeout;
@@ -154,9 +156,11 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 static void link_onTerminated(gapRoleEvent_t *pe)
 {
 	gapTerminateLinkEvent_t *event = (gapTerminateLinkEvent_t *)pe;
-	GAPRole_TerminateLink(pe->linkCmpl.connectionHandle);
-	legacy_reset_auth(); //clears authorised flag on disconnect
-	enable_advertising(TRUE);
+	if (event->connectionHandle != conn_list.connHandle)
+        return;
+    legacy_disconnect();
+    bonds_disconnected();
+    enable_advertising(TRUE);
 
 #ifdef OTA_ENABLED
 	// If the phone dropped mid-OTA, don't leave "UPDATING" stuck on screen.
@@ -164,14 +168,7 @@ static void link_onTerminated(gapRoleEvent_t *pe)
 	disp_ota_cancel();
 #endif
 
-	if(event->connectionHandle == conn_list.connHandle) {
-		conn_list.connHandle = GAP_CONNHANDLE_INIT;
-		conn_list.connInterval = 0;
-		conn_list.connSlaveLatency = 0;
-		conn_list.connTimeout = 0;
-	} else {
-		// Requested connection is not existed in connection list
-	}
+	initConn(&conn_list);
 }
 
 static void gap_onParamUpdate(uint16 connHandle, uint16 connInterval,
@@ -220,12 +217,6 @@ static gapRolesCBs_t gap_handlers = {
 
 // Broadcast Callbacks
 static gapRolesBroadcasterCBs_t broadcast_handlers = {
-	NULL,
-	NULL
-};
-
-// GAP Bond Manager Callbacks
-static gapBondCBs_t bond_managers = {
 	NULL,
 	NULL
 };
@@ -336,18 +327,8 @@ static void gap_init()
 	GAP_SetParamValue(TGAP_DISC_ADV_INT_MIN, MIN_ADV_INTERVAL);
 	GAP_SetParamValue(TGAP_DISC_ADV_INT_MAX, MAX_ADV_INTERVAL);
 
-	static uint32 passkey = 0; // passkey "000000"
-	static uint8  pairMode = GAPBOND_PAIRING_MODE_NO_PAIRING;
-	static uint8  mitm = FALSE;
-	static uint8  bonding = FALSE;
-	static uint8  ioCap = GAPBOND_IO_CAP_DISPLAY_ONLY;
-	GAPBondMgr_SetParameter(GAPBOND_PERI_DEFAULT_PASSCODE, sizeof(uint32), &passkey);
-	GAPBondMgr_SetParameter(GAPBOND_PERI_PAIRING_MODE, sizeof(uint8), &pairMode);
-	GAPBondMgr_SetParameter(GAPBOND_PERI_MITM_PROTECTION, sizeof(uint8), &mitm);
-	GAPBondMgr_SetParameter(GAPBOND_PERI_IO_CAPABILITIES, sizeof(uint8), &ioCap);
-	GAPBondMgr_SetParameter(GAPBOND_PERI_BONDING_ENABLED, sizeof(uint8), &bonding);
-
-	GAPRole_BroadcasterSetCB(&broadcast_handlers);
+    bonds_init();
+    GAPRole_BroadcasterSetCB(&broadcast_handlers);
 
 	GGS_AddService(GATT_ALL_SERVICES);
 	GATTServApp_AddService(GATT_ALL_SERVICES);

@@ -7,6 +7,7 @@
 #include "CH58xBLE_LIB.h"
 #include "ISP583.h"
 #include "hardware.h"
+#include "ble/bonds.h"
 
 struct board board = { .pin = 1, .also = -1, .reset = 5 }; // as on B1144C_260404
 struct seen seen = { .advertising = true, .answer = -1 };
@@ -374,17 +375,16 @@ void TMOS_SystemProcess(void)
 uint8_t *tmos_msg_receive(tmosTaskID task) { (void)task; return NULL; }
 bStatus_t tmos_msg_deallocate(uint8_t *msg) { (void)msg; return 0; }
 uint32_t TMOS_GetSystemClock(void) { return now / 625; }
-uint32_t last_random;
-uint32_t tmos_rand(void) { return last_random = rand(); }
+uint32_t tmos_rand(void) { return rand(); }
 void tmos_memcpy(void *to, const void *from, uint32_t len) { memcpy(to, from, len); }
 void tmos_memset(void *to, uint8_t value, uint32_t len) { memset(to, value, len); }
 
 /* Bluetooth, USB and LEDs do nothing here. The tests hand messages and commands to the
  * firmware directly and look at its frame buffer. -------------------------------------- */
 
-void ble_hardwareInit(void) {}
+int ble_hardwareInit(void) { return 0; }
 void tmos_clockInit(void) {}
-void peripheral_init(void) {}
+void peripheral_init(void) { bonds_init(); }
 void ble_enable_advertise(void) { seen.advertising = true; }
 void ble_disable_advertise(void) { seen.advertising = false; }
 int legacy_registerService(void) { return 0; }
@@ -421,4 +421,35 @@ void leds_releaseall(void) {}
 void led_write2dcol(int column, uint16_t first, uint16_t second)
 {
 	(void)column, (void)first, (void)second;
+}
+
+// Exercise the real bond callbacks with synthetic WCH events.
+uint8_t simulated_flags, simulated_pair_mode;
+uint32_t simulated_key;
+unsigned simulated_erases;
+
+uint8_t linkDB_State(uint16_t handle, uint8_t flag)
+{
+    return simulated_flags & flag;
+}
+
+bStatus_t GAPRole_TerminateLink(uint16_t handle)
+{
+    simulated_flags = 0;
+    return SUCCESS;
+}
+
+bStatus_t GAPBondMgr_SetParameter(uint16_t param, uint8_t len, void *value)
+{
+    if (param == GAPBOND_PERI_PAIRING_MODE)
+        simulated_pair_mode = *(uint8_t *)value;
+    if (param == GAPBOND_ERASE_ALLBONDS)
+        ++simulated_erases;
+    return SUCCESS;
+}
+
+bStatus_t GAPBondMgr_PasscodeRsp(uint16_t handle, uint8_t status, uint32_t key)
+{
+    simulated_key = status == SUCCESS ? key : 0;
+    return SUCCESS;
 }

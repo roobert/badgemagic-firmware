@@ -1,6 +1,7 @@
 #include "utils.h"
 
 #include "../../legacyctrl.h"
+#include "../../security.h"
 
 static const uint16_t ServiceUUID = 0xFEE0;
 static const gattAttrType_t service = {2, (uint8_t *)&ServiceUUID};
@@ -19,6 +20,7 @@ static gattAttribute_t attr_table[] = {
 static bStatus_t write_handler(uint16 connHandle, gattAttribute_t *pAttr,
 				uint8 *pValue, uint16 len, uint16 offset, uint8 method)
 {
+	if (!security_authorized()) return ATT_ERR_INSUFFICIENT_AUTHEN;
 	if(gattPermitAuthorWrite(pAttr->permissions)) {
 		return ATT_ERR_INSUFFICIENT_AUTHOR;
 	}

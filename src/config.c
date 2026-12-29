@@ -22,8 +22,8 @@ badge_cfg_t badge_cfg;
 /* In case of first time firmware upgrading */
 void cfg_fallback()
 {
-	badge_cfg.version = CFG_PIN_VERSION;
-	badge_cfg.static_pin = UINT16_MAX;
+	badge_cfg.version = CFG_VERSION;
+	badge_cfg.reserved = UINT16_MAX;
 	badge_cfg.ble_always_on = 1; // unattended display, reachable without the menu
 	memcpy(badge_cfg.ble_devname, "LED Badge Magic\0\0\0\0", 20);
 	/* OEM app testing: */
@@ -73,18 +73,21 @@ int cfg_readflash(uint16_t flash_offs, badge_cfg_t *cfg)
 	if (ret)
 		return ret;
 
-	if (cfg->version == UINT16_MAX && cfg->static_pin == UINT16_MAX) {
-        // Original records had no prefix. Check the original CRC before migration.
+    if (cfg->version == CFG_VERSION)
+        return cfg->ble_security > SECURITY_PAIRED || crc_cal((uint8_t *)cfg, CFG_SIZE);
+
+    // Keep settings and the packed layout, discarding the former credential.
+    if (cfg->version == UINT16_MAX && cfg->reserved == UINT16_MAX) {
         size_t prefix = offsetof(badge_cfg_t, ble_always_on);
-        if (cfg->ble_security > PIN_DYNAMIC || crc_cal((uint8_t *)cfg + prefix, CFG_SIZE - prefix))
+        if (cfg->ble_security > 1 || crc_cal((uint8_t *)cfg + prefix, CFG_SIZE - prefix))
             return -1;
-        cfg->version = CFG_PIN_VERSION;
-        cfg_update_crc(cfg);
-    }
-    if (cfg->version != CFG_PIN_VERSION || cfg->ble_security > PIN_STATIC ||
-        (cfg->ble_security == PIN_STATIC && cfg->static_pin > 9999))
+    } else if (cfg->version != 0xB501 || cfg->ble_security > 2 || crc_cal((uint8_t *)cfg, CFG_SIZE)) {
         return -1;
-    return crc_cal((uint8_t *)cfg, CFG_SIZE);
+    }
+    cfg->version = CFG_VERSION;
+    cfg->reserved = UINT16_MAX;
+    cfg->ble_security = cfg->ble_security ? SECURITY_PAIRED : SECURITY_DISABLED;
+    return cfg_writeflash(flash_offs, cfg);
 }
 
 int cfg_readflash_def(badge_cfg_t *cfg)
@@ -103,6 +106,16 @@ void cfg_init()
 	int r = cfg_readflash_def(&cfg);
 	if (r) {
 		cfg_fallback();
+        // Only a genuinely blank configuration defaults to open access.
+        uint8_t raw[CFG_SIZE];
+        if (EEPROM_READ(CFG_DEF_FLASH_OFFS, raw, sizeof(raw)))
+            badge_cfg.ble_security = SECURITY_PAIRED;
+        else
+            for (size_t i = 0; i < sizeof(raw); i++)
+                if (raw[i] != 0xff) {
+                    badge_cfg.ble_security = SECURITY_PAIRED;
+                    break;
+                }
 		PRINT("configuration falling back: %02x\n", r);
 	} else {
 		memcpy(&badge_cfg, &cfg, CFG_SIZE);

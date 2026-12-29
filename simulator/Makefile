@@ -9,7 +9,7 @@ SEED ?= 1
 ROUNDS ?= 5000
 
 FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
-	legacyctrl security ngctrl offlog pong power resource util xbm util/crc
+	legacyctrl security ble/bonds ngctrl offlog pong power resource util xbm util/crc
 SIMULATOR = hardware sim tests random live
 
 CFLAGS = -std=gnu17 -g -O1
@@ -19,7 +19,7 @@ CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-error=incompatible-functio
 endif
 INCLUDES = -Istub -I. -I$(SRC) -I../CH5xx_ble_firmware_library/BLE
 VERSIONS = -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
-HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h)
+HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h $(SRC)/ble/*.h)
 
 FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
 OBJECTS = $(FIRMWARE_OBJECTS) $(SIMULATOR:%=$(BUILD)/%.o)

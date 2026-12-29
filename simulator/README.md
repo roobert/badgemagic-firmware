@@ -16,9 +16,9 @@ Badge Simulator lives in the separate badge-simulator repository. It bundles the
 host executable built here. Run `make test-live` to check both heaps.
 
 Run `build/sim preview` to exchange newline-delimited requests and responses.
-Send `milliseconds keyMask mode pin payload`, `reset` (preserves simulated
+Send `milliseconds keyMask mode reserved payload`, `reset` (preserves simulated
 flash) or `clear` (fresh session). Bits 0 and 1 press KEY1 and KEY2.
-Use -1 for no PIN. Mode -1 ticks, 0–8 render ASCII text, 9 loads one
+The reserved field must be -1. Mode -1 ticks, 0–8 render ASCII text, 9 loads one
 bitmap sequence and 10 loads three equal loops in order. Encode bitmap
 frames as 44 columns of three lowercase hex digits each, top LED in bit 0.
 Animated loops require an even frame count, at most 28 frames total.

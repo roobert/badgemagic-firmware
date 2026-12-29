@@ -301,7 +301,7 @@ static bStatus_t OTAProfile_ReadAttrCB(uint16_t connHandle, gattAttribute_t *pAt
 static bStatus_t OTAProfile_WriteAttrCB(uint16_t connHandle, gattAttribute_t *pAttr,
                                         uint8_t *pValue, uint16_t len, uint16_t offset, uint8_t method)
 {
-    if (!pin_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
+    if (!security_authorized()) return ATT_ERR_INSUFFICIENT_AUTHOR;
     bStatus_t status = SUCCESS;
 
     if(pAttr->type.len == ATT_BT_UUID_SIZE)

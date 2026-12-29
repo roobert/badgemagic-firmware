@@ -1,14 +1,21 @@
-#ifndef BADGE_SECURITY_H
-#define BADGE_SECURITY_H
+#pragma once
 #include <stdint.h>
 
-enum { PIN_DISABLED, PIN_DYNAMIC, PIN_STATIC, PIN_REGENERATE };
-int pin_authorized(void);
-void pin_disconnect(void);
-uint16_t pin_pairing(void);
-int pin_authenticate(const uint8_t *digits);
-int pin_configure(uint8_t mode);
-void pin_allow_setup(void);
-int pin_write(const uint8_t *value, uint16_t len);
-void pin_display_result(void);
-#endif
+enum { SECURITY_DISABLED, SECURITY_PAIRED };
+#define BOND_START 0x6000u
+#define BOND_PAGES 4u
+int security_authorized(void);
+int security_select(uint8_t mode);
+int security_forget(void);
+int security_enroll(void);
+int security_window(void);
+void security_close(void);
+void security_poll(void);
+void security_display(uint32_t passkey);
+void security_message(const char *text);
+
+// Radio adapter. The simulator supplies a fake link instead of the WCH stack.
+int radio_trusted(void);
+int radio_pairable(int enable);
+int radio_forget(void);
+void radio_disconnect(void);

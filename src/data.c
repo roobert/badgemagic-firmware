@@ -5,6 +5,7 @@
 #include "ISP583.h"
 
 #include "data.h"
+#include "security.h"
 #include "leddrv.h"
 
 uint32_t bigendian16_sum(uint16_t *s, int len)
@@ -18,6 +19,7 @@ uint32_t bigendian16_sum(uint16_t *s, int len)
 
 uint32_t data_flatSave(uint8_t *data, uint32_t len)
 {
+	if (len > BOND_START) return 1;
 	uint32_t r = EEPROM_ERASE(0, len);
 	if (r) 
 		return r;

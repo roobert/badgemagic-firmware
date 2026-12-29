@@ -2,6 +2,7 @@
 #include <stdlib.h>
 
 #include "setup.h"
+#include "bonds.h"
 #include "CH58xBLE_LIB.h"
 #include "CH58x_common.h"
 
@@ -59,7 +60,7 @@ void tmos_clockInit(void)
 	TMOS_TimerInit(0);
 }
 
-void ble_hardwareInit(void)
+int ble_hardwareInit(void)
 {
 	bleConfig_t cfg;
 	memset(&cfg, 0, sizeof(bleConfig_t));
@@ -75,10 +76,12 @@ void ble_hardwareInit(void)
 	cfg.SelRTCClock = (1 << 7) | 0x02;
 
 	cfg.rcCB = lsi_calib;
+    cfg.srandCB = SYS_GetSysTickCnt;
+    bonds_storage(&cfg);
 
 	uint8_t m[6];
 	GetMACAddress(m);
 	memcpy(cfg.MacAddr, m, 6);
 
-	BLE_LibInit(&cfg);
+	return BLE_LibInit(&cfg);
 }

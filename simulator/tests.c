@@ -3,6 +3,7 @@
 
 #include "sim.h"
 #include "security.h"
+#include "ble/bonds.h"
 #include "util/crc.h"
 #include <stddef.h>
 
@@ -127,88 +128,85 @@ static void games(void)
 	}
 }
 
-static void pin(void)
-{
-	uint8_t packet[16] = "0000";
-	extern uint32_t last_random;
-
-	start();
-	open_entry(ENTRY_SECURITY);
-	press(&key2, TAP); // the arrow starts at DISABLE, the current state
-	press(&key2, HOLD);
-	check(badge_cfg.ble_security == 1, "SECURITY is on");
-	check(send(still(1)) != 0, "a message without the PIN is rejected");
-	check(legacy_ble_rx(packet, 16) != 0, "0000 is not the PIN");
-
-	run(12000);
-	open_entry(ENTRY_PAIRING);
-	run(20000);
-	check(mode == DOWNLOAD, "the PIN stays on the display");
-    snprintf((char *)packet, sizeof(packet), "%04u", (unsigned)(last_random % 10000));
-    check(legacy_ble_rx(packet, 16) == 0 && send(still(1)) == 0, "with the PIN the message is accepted");
-	run(1000);
-	check(shows(1), "and displayed");
-}
-
-static void static_setup(void)
+static void pairing_setup(void)
 {
     start();
+    check(security_authorized() && !badge_cfg.ble_security, "open on blank flash");
+    check(security_enroll() != 0, "cannot enroll while open");
     open_entry(ENTRY_SECURITY);
     press(&key2, TAP);
-    press(&key2, TAP);
     press(&key2, HOLD);
-    check(badge_cfg.ble_security == PIN_STATIC && badge_cfg.static_pin < 10000, "static generated");
-}
-
-static void static_restart(void)
-{
-    start();
-    uint16_t code = badge_cfg.static_pin;
-    check(badge_cfg.ble_security == PIN_STATIC && code < 10000, "static survives restart");
-    check(command("01 02") != 0 && !seen.restart && command("06") != 0, "restart and save locked");
-    check(command("02 00") != 0 && command("04 01 41") != 0 && send(still(1)) != 0, "BLE protected");
-    uint8_t change = PIN_REGENERATE;
-    check(pin_write(&change, 1) != 0, "cannot rotate without PIN");
-    char digits[5];
-    snprintf(digits, sizeof(digits), "%04u", code);
-    char wrong[5];
-    snprintf(wrong, sizeof(wrong), "%04u", (code + 1) % 10000);
-    for (int i = 0; i < 5; i++)
-        check(pin_write((uint8_t *)wrong, 4) != 0, "wrong PIN rejected");
-    legacy_reset_auth();
-    check(pin_write((uint8_t *)digits, 4) != 0, "cooldown across reconnect");
-    run(30100);
-    check(pin_write((uint8_t *)digits, 4) == 0, "static accepted without pairing menu");
-    check(command("02 00") == 0 && command("02 01") == 0, "stream unlocked");
-    check(pin_write(&change, 1) == 0 && badge_cfg.static_pin != code, "new PIN generated");
-    badge_cfg_t saved;
-    check(cfg_readflash_def(&saved) == 0 && saved.static_pin == badge_cfg.static_pin, "replacement persisted");
-    check(!pin_authorized() && pin_write((uint8_t *)digits, 4) != 0, "rotation invalidates access");
+    check(badge_cfg.ble_security == SECURITY_PAIRED, "paired mode selected");
+    check(send(still(1)) != 0, "untrusted upload rejected");
+    uint8_t packet[16] = "1234";
+    check(legacy_ble_rx(packet, 16) != 0, "legacy credential rejected");
     run(12000);
-    open_entry(ENTRY_SECURITY);
-    for (int i = 0; i < 4; i++) press(&key2, TAP);
-    press(&key2, HOLD);
-    check(!badge_cfg.ble_security, "physical recovery");
+    open_entry(ENTRY_PAIRING);
+    check(security_window(), "pairing window open");
+    run(61000);
+    check(!security_window() && mode != DOWNLOAD, "pairing timeout");
 }
 
-static void setup_window(void)
+static void pairing_restart(void)
+{
+    extern uint8_t simulated_flags, simulated_pair_mode;
+    extern uint32_t simulated_key;
+    extern unsigned simulated_erases;
+    start();
+    check(badge_cfg.ble_security == SECURITY_PAIRED && !security_window(), "protected after reboot");
+    check(command("01 02") != 0 && !seen.restart && command("06") != 0, "untrusted settings rejected");
+    check(command("02 00") != 0 && command("04 01 41") != 0, "untrusted control rejected");
+    bonds_connected(1);
+    bond_managers.passcodeCB(NULL, 1, 0, 1);
+    check(!simulated_key && !security_authorized(), "no remote enrollment");
+    bonds_disconnected();
+    check(!security_enroll() && simulated_pair_mode == GAPBOND_PAIRING_MODE_WAIT_FOR_REQ, "open enrollment");
+    bonds_connected(1);
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
+    bond_managers.passcodeCB(NULL, 1, 0, 1);
+    check(simulated_key && simulated_key <= 999999, "display passkey");
+    simulated_flags = LINK_ENCRYPTED | LINK_AUTHENTICATED;
+    check(!security_authorized(), "no access until bonded");
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_BOND_SAVED, SUCCESS);
+    check(security_authorized() && !security_window() &&
+          simulated_pair_mode == GAPBOND_PAIRING_MODE_NO_PAIRING, "saved bond closes enrollment");
+    bonds_disconnected();
+    check(!security_authorized(), "disconnect drops access");
+    bonds_connected(2);
+    simulated_flags = LINK_BOUND | LINK_ENCRYPTED;
+    check(!security_authorized(), "unauthenticated link rejected");
+    simulated_flags = LINK_BOUND | LINK_AUTHENTICATED;
+    check(!security_authorized(), "unencrypted link rejected");
+    simulated_flags |= LINK_ENCRYPTED;
+    check(security_authorized(), "trusted reconnection");
+    check(command("02 00") == 0 && command("02 01") == 0, "trusted streaming");
+    check(send(still(1)) == 0, "trusted upload");
+    check(!security_forget() && simulated_erases && !security_authorized(), "forget revokes link");
+    check(badge_cfg.ble_security == SECURITY_PAIRED, "forget stays protected");
+    bonds_disconnected();
+    check(!security_select(SECURITY_DISABLED) && security_authorized(), "physical recovery");
+}
+
+static void storage_bounds(void)
 {
     start();
-    uint8_t setting = PIN_STATIC;
-    check(pin_write(&setting, 1) != 0, "cannot lock an open badge remotely");
-    pin_allow_setup();
-    run(30100);
-    check(pin_write(&setting, 1) != 0, "setup expires");
-    open_entry(ENTRY_SECURITY);
-    for (int i = 0; i < 3; i++) press(&key2, TAP);
-    press(&key2, HOLD);
-    check(pin_write(&setting, 1) == 0 && !pin_authorized(), "setup allowed once");
+    bleConfig_t cfg = {0};
+    bonds_storage(&cfg);
+    uint32_t page[64] = {123}, readback[64];
+    uint32_t end = cfg.SNVAddr + cfg.SNVBlock * cfg.SNVNum;
+    check(end <= 0x7000 && cfg.SNVAddr >= 0x1000, "isolated storage");
+    check(!cfg.writeFlashCB(cfg.SNVAddr, 64, page), "store bond page");
+    check(cfg.writeFlashCB(end, 64, page) && cfg.writeFlashCB(0, 64, page) &&
+          cfg.writeFlashCB(end-256, 65, page) && cfg.readFlashCB(0, UINT32_MAX, page), "reject overflow");
+    check(!send(still(1)), "animation saved");
+    check(!cfg.readFlashCB(cfg.SNVAddr, 64, readback) && !memcmp(page, readback, sizeof(page)),
+          "animation preserved bonds");
 }
 
 static void migrate_security(void)
 {
     start();
-    badge_cfg.ble_security = PIN_DYNAMIC;
+    badge_cfg.ble_security = SECURITY_PAIRED;
     memcpy(badge_cfg.ble_devname, "Test", 5);
     size_t prefix = offsetof(badge_cfg_t, ble_always_on);
     uint8_t *old = (uint8_t *)&badge_cfg + prefix;
@@ -217,8 +215,18 @@ static void migrate_security(void)
     memset(flash + FLASH_SIZE - 512, 0xff, 512);
     memcpy(flash + FLASH_SIZE - len - 1, old, len);
     cfg_init();
-    check(badge_cfg.ble_security == PIN_DYNAMIC && !strcmp(badge_cfg.ble_devname,"Test"),
-          "existing secure config migrates to dynamic");
+    check(badge_cfg.ble_security == SECURITY_PAIRED && !strcmp(badge_cfg.ble_devname,"Test"),
+          "existing protected config migrates to paired");
+    badge_cfg.version = 0xB501;
+    badge_cfg.reserved = 1234;
+    badge_cfg.ble_security = 2;
+    check(!cfg_writeflash_def(&badge_cfg), "old static record");
+    cfg_init();
+    check(badge_cfg.version == CFG_VERSION && badge_cfg.reserved == UINT16_MAX &&
+          badge_cfg.ble_security == SECURITY_PAIRED, "discard static code and protect access");
+    flash[FLASH_SIZE-2] ^= 1;
+    cfg_init();
+    check(!security_authorized(), "corrupt configuration fails closed");
 }
 
 /* Power ---------------------------------------------------------------------------- */
@@ -975,9 +983,8 @@ const struct test tests[] = {
 	{ "pairing", pairing },
 	{ "clock", clock_mode },
 	{ "games", games },
-	{ "pin", pin },
-    { "static", static_setup, static_restart },
-    { "setup", setup_window },
+    { "pairing", pairing_setup, pairing_restart },
+    { "storage", storage_bounds },
     { "migration", migrate_security },
 	{ "off_with_key1", off_with_key1 },
 	{ "off_with_key2", off_with_key2 },

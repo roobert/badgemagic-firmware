@@ -27,7 +27,7 @@ static int decode_columns(const char *text, uint16_t *columns)
 	return n / 3;
 }
 
-static int upload(const char *text, int animation, int pin)
+static int upload(const char *text, int animation)
 {
 	uint16_t columns[BM_RAM_COLS];
 	int n = strlen(text);
@@ -49,12 +49,7 @@ static int upload(const char *text, int animation, int pin)
 		}
 		n *= 6;
 	}
-	if (!pin_authorized() && pin >= 0 && pin <= 9999) {
-		uint8_t code[LEGACY_TRANSFER_WIDTH] = {0};
-		snprintf((char *)code, sizeof(code), "%04d", pin);
-		if (legacy_ble_rx(code, sizeof(code)))
-			return -5;
-	}
+	if (!security_authorized()) return -4;
 	message_start(&m);
 	for (int i = 0; i < slots; i++) {
 		message_add(&m, animation, columns + i * (n / slots), n / slots);
@@ -75,7 +70,7 @@ enum { REBOOT = 10, WAKE1, WAKE2, FRESH };
 static void frame(int result, bool upload_ok)
 {
 	int state = seen.power_off ? 6 : seen.bootloader ? 7 : seen.restart ? 8 : mode;
-	printf("%d %d %d %d %d ", state, result, pin_authorized() ? 0 : badge_cfg.ble_security, heap_peak(), heap_errors());
+	printf("%d %d %d %d %d ", state, result, badge_cfg.ble_security, heap_peak(), heap_errors());
 	for (int i = 0; i < LED_COLS; i++) {
 		unsigned bits = fb[i] & 0x7ff;
 		if (state == 6 || state == 8) bits = 0;
@@ -96,7 +91,7 @@ static int session(int reason)
 	if (reason == FRESH) {
 		memset(flash, 0xff, FLASH_SIZE);
 		start(); // same first-boot key discovery as the tests
-		upload("HELLO", FIXED, -1);
+		upload("HELLO", FIXED);
 		run(500);
 	} else if (reason == REBOOT) {
 		run(4000);
@@ -108,13 +103,13 @@ static int session(int reason)
 	char line[BM_RAM_COLS * 3 + 128];
 	while (fgets(line, sizeof(line), stdin)) {
 		line[strcspn(line, "\r\n")] = 0;
-		int ms, keys, anim, pin, at = 0;
+		int ms, keys, anim, reserved, at = 0;
 		if (!strcmp(line, "reset") || !strcmp(line, "clear")) {
 			frame(0, false);
 			return line[0] == 'r' ? REBOOT : FRESH;
 		}
-		// tick milliseconds, key mask, animation (-1 for no upload), PIN, text
-		if (sscanf(line, "%d %d %d %d%n", &ms, &keys, &anim, &pin, &at) != 4 ||
+		// tick milliseconds, key mask, animation (-1 for no upload), reserved (-1), text
+		if (sscanf(line, "%d %d %d %d%n", &ms, &keys, &anim, &reserved, &at) != 4 || reserved != -1 ||
 		    ms < 0 || ms > 30000) {
 			frame(-1, false);
 			continue;
@@ -130,7 +125,7 @@ static int session(int reason)
 			if (anim >= 0) result = -6;
 		} else {
 			if (anim >= 0)
-				result = upload(line[at] == ' ' ? line+at+1 : "", anim, pin);
+				result = upload(line[at] == ' ' ? line+at+1 : "", anim);
 			if (ms) run(ms);
 		}
 		frame(result, anim >= 0 && result == 0);

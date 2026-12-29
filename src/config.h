@@ -12,11 +12,11 @@
 #define SPLASH_MAX_HEIGHT (44) // pixels
 #define SPLASH_MAX_SIZE (ALIGN_1BYTE(SPLASH_MAX_WIDTH) * SPLASH_MAX_HEIGHT)
 
-#define CFG_PIN_VERSION 0xB501
+#define CFG_VERSION 0xB502
 typedef struct {
     // Prefix keeps the previous packed configuration at its original EEPROM address.
     uint16_t version;
-    uint16_t static_pin;
+    uint16_t reserved;
 	// Turn on Bluetooth while in Normal mode and disable Downloads mode
 	uint8_t ble_always_on;
 	char ble_devname[20];
@@ -32,7 +32,7 @@ typedef struct {
 	// Speed in period of micro second. The lower value, the higher speed
 	uint16_t splash_speedT;
 	uint8_t reset_rx; // Reset after bitmap received
-	uint8_t ble_security;  // 0 disabled, 1 dynamic, 2 static
+	uint8_t ble_security;  // 0 disabled, 1 paired
 	uint8_t key1_pin;  // found by the first press, see button.c
 	uint8_t key1_high;
 
