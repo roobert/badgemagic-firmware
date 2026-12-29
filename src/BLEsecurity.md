@@ -1,17 +1,17 @@
 # Bluetooth security
 
-**Disabled** allows any nearby client to control the badge. **Paired** requires a bonded, authenticated and encrypted Bluetooth connection. The badge still advertises its name and exposes model and battery information. USB and physical controls are independent of Bluetooth access.
+**OPEN TO ALL** allows any nearby client to control the badge. **PAIRED ONLY** requires a bonded, authenticated and encrypted Bluetooth connection. The badge still advertises its name and exposes model and battery information. USB and physical controls are independent of Bluetooth access.
 
 ## First connection
 
 1. Disconnect active clients. On a two-button badge, tap to move and hold KEY1 to select.
-2. Open BLUETOOTH. If it says OPEN TO ALL, select BT-SECURITY → SET PAIRED. This returns you to BLUETOOTH. When it shows NOT PAIRED, hold to select PAIR NEW. If another client is connected, choose DISCONNECT first.
+2. Open BLUETOOTH. If another client is connected, choose DISCONNECT first. If SECURITY shows OPEN TO ALL, hold to require pairing. The badge selects PAIR NEW. Hold it to start pairing.
 3. Connect within 60 seconds. Type the six digits shown on the badge into the operating system pairing dialog, including leading zeros. Hold KEY1 to cancel.
 4. Disconnect and reconnect to check bond reuse. Only one host connection is supported at a time. Trust applies to the host and may be shared by its apps.
 
-Use BLUETOOTH → BT-SECURITY → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Selecting BT-SECURITY → SET OPEN clears trust and allows open access. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
+Use BLUETOOTH → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Holding SECURITY while it shows PAIRED ONLY asks ALLOW ALL? A second hold clears all pairings and allows anyone nearby to control the badge. Tap to cancel. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
 
-The top row alternates the current trust state with the radio state. ADVERTISING means the badge can be discovered. PAIRED followed by a number counts stored bonds. TRUSTED means this link has access. CONNECTED alone does not establish trust. The bottom row shows the selected action. Confirm SET OPEN or FORGET ALL with a second hold, or tap to cancel.
+SECURITY always shows the current access rule above it. Other entries alternate the trust state with the radio state. ADVERTISING means the badge can be discovered. PAIRED followed by a number counts stored bonds. TRUSTED means this link has access. CONNECTED alone does not establish trust. The bottom row shows the selected action. Confirm FORGET ALL with a second hold, or tap to cancel.
 
 Use Badge Manager → Badge settings → Scan for badges during the countdown. Discovery uses the advertised FEE0 service. There is no need to select the badge in the system Bluetooth list. If the badge shows FLASH USB, install through an SC1-aware Manager. FLASH ERR indicates boot counter storage failed. BT CONFIG means the stack rejected security setup. Neither error permits enrollment.
 

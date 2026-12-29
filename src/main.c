@@ -768,11 +768,11 @@ static void clock_submenu_select()
 }
 
 // The top row is live state. The bottom row is the selected action.
-enum { BT_DROP, BT_PAIR, BT_SECURITY, BT_ENABLE, BT_FORGET, BT_OPEN, BT_BACK, BT_ITEMS };
+enum { BT_DROP, BT_PAIR, BT_SECURITY, BT_FORGET, BT_BACK, BT_ITEMS };
 static const char *bt_actions[] = {
-    "DISCONNECT", "PAIR NEW", "BT-SECURITY", "SET PAIRED", "FORGET ALL", "SET OPEN", "BACK"
+    "DISCONNECT", "PAIR NEW", "SECURITY", "FORGET ALL", "BACK"
 };
-static int bt_action, bt_confirm, bt_in_security;
+static int bt_action, bt_confirm;
 static uint32_t bt_changed;
 
 static void bt_stop(void)
@@ -791,16 +791,11 @@ static void bt_rows(const char *state, const char *action, int arrow)
 
 static int bt_available(int item)
 {
-    if (item == BT_BACK) return 1;
-    if (bt_in_security != (item == BT_ENABLE || item == BT_FORGET || item == BT_OPEN))
-        return 0;
     switch (item) {
     case BT_DROP: return radio_connected();
     case BT_SECURITY: return badge_cfg.ble_security || (!radio_connected() && !radio_error());
-    case BT_ENABLE: return !badge_cfg.ble_security && !radio_connected() && !radio_error();
     case BT_PAIR: return badge_cfg.ble_security && !radio_connected() && !radio_error();
     case BT_FORGET: return badge_cfg.ble_security && radio_count() > 0;
-    case BT_OPEN: return badge_cfg.ble_security;
     default: return 1;
     }
 }
@@ -830,7 +825,15 @@ static void bt_refresh(void)
         bt_advance();
     }
     if (bt_confirm) {
-        bt_rows(bt_action == BT_FORGET ? "FORGET ALL?" : "OPEN TO ALL", "HOLD YES", 1);
+        const char *prompt = "FORGET ALL?";
+        if (bt_action == BT_SECURITY && (radio_count() == 0 ||
+            ((TMOS_GetSystemClock() - bt_changed) / 3200) % 2 == 0))
+            prompt = "ALLOW ALL?";
+        bt_rows(prompt, "HOLD YES", 1);
+        return;
+    }
+    if (bt_action == BT_SECURITY) {
+        bt_rows(badge_cfg.ble_security ? "PAIRED ONLY" : "OPEN TO ALL", bt_actions[bt_action], 1);
         return;
     }
     const char *state = radio_error();
@@ -849,8 +852,7 @@ static void bt_refresh(void)
             state = label;
         }
     }
-    // BT-SECURITY fills all eleven character cells.
-    bt_rows(state, bt_actions[bt_action], bt_action != BT_SECURITY);
+    bt_rows(state, bt_actions[bt_action], 1);
 }
 
 static void bt_result_back(void) { enter_bluetooth_menu(); }
@@ -876,35 +878,26 @@ static void bt_nav(void)
 static void bt_select(void)
 {
     if (!bt_available(bt_action)) { bt_refresh(); return; }
-    if (!bt_confirm && (bt_action == BT_FORGET || bt_action == BT_OPEN)) {
+    if (!bt_confirm && (bt_action == BT_FORGET || (bt_action == BT_SECURITY && badge_cfg.ble_security))) {
         bt_confirm = 1;
+        bt_changed = TMOS_GetSystemClock();
         bt_refresh();
         menu_idle_start();
         return;
     }
     switch (bt_action) {
     case BT_BACK:
-        if (!bt_in_security) { return_to_menu(); return; }
-        bt_in_security = 0;
-        bt_action = BT_SECURITY;
-        bt_changed = TMOS_GetSystemClock();
-        bt_refresh();
-        menu_idle_start();
+        return_to_menu();
         return;
     case BT_SECURITY:
-        bt_in_security = 1;
-        bt_nav();
+        if (security_select(badge_cfg.ble_security ? SECURITY_DISABLED : SECURITY_PAIRED))
+            security_message("SAVE ERROR");
+        else
+            enter_bluetooth_menu();
         return;
     case BT_DROP:
         radio_disconnect();
         enter_bluetooth_menu();
-        return;
-    case BT_ENABLE:
-        if (security_select(SECURITY_PAIRED)) security_message("SAVE ERROR");
-        else enter_bluetooth_menu();
-        return;
-    case BT_OPEN:
-        security_message(security_select(SECURITY_DISABLED) ? "SAVE ERROR" : "OPEN TO ALL");
         return;
     case BT_FORGET:
         security_message(security_forget() ? "ERASE ERROR" : "FORGOTTEN");
@@ -934,7 +927,6 @@ static void enter_bluetooth_menu(void)
     bt_stop();
     if (!radio_connected()) ble_enable_advertise();
     bt_menu = 1;
-    bt_in_security = 0;
     bt_action = BT_ITEMS - 1;
     btn_onOnePress(KEY1, bt_nav);
     btn_onOnePress(KEY2, bt_nav);
