@@ -159,7 +159,7 @@ static void link_onTerminated(gapRoleEvent_t *pe)
 	if (event->connectionHandle != conn_list.connHandle)
         return;
     legacy_disconnect();
-    bonds_disconnected();
+    bonds_disconnected(event->reason);
     enable_advertising(TRUE);
 
 #ifdef OTA_ENABLED

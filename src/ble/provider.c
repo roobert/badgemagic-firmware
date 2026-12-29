@@ -86,7 +86,7 @@ int sc_passkey(uint32_t *value)
     return 0;
 }
 
-static int key_pair(uint8_t *pub, uint8_t *priv)
+static int generate_pair(uint8_t *pub, uint8_t *priv)
 {
     for (int i = 0; i < 4; ++i) {
         if (derive(priv)) break;
@@ -94,6 +94,34 @@ static int key_pair(uint8_t *pub, uint8_t *priv)
     }
     wipe(priv);
     return -1;
+}
+
+// Prepare the expensive public point before opening the enrollment window.
+// Only retain public data and the request number. Recover the matching
+// private scalar once, even if a passkey was requested between callbacks.
+static uint32_t prepared;
+static uint8_t public_point[64];
+
+void sc_cancel(void) { prepared = 0; }
+
+int sc_prepare(void)
+{
+    uint8_t secret[32];
+    sc_cancel();
+    int result = generate_pair(public_point, secret);
+    wipe(secret);
+    if (!result) prepared = sequence;
+    return result;
+}
+
+static int key_pair(uint8_t *pub, uint8_t *priv)
+{
+    if (!prepared) return generate_pair(pub, priv);
+    uint32_t request = prepared;
+    sc_cancel();
+    sc_derive(seed(), boot, request, priv);
+    memcpy(pub, public_point, sizeof(public_point));
+    return 0;
 }
 
 void sc_reset_link(void) { shared = checked = 0; }
@@ -121,6 +149,7 @@ static gapEccCBs_t callbacks = {
 
 int sc_init(void)
 {
+    sc_cancel();
     boot = 0;
     uint8_t any = 0;
     for (unsigned i = 0; i < 32; ++i) any |= ((const volatile uint8_t *)seed())[i];

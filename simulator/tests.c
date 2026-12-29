@@ -188,14 +188,27 @@ static void pairing_restart(void)
     bonds_connected(1);
     bond_managers.passcodeCB(NULL, 1, 0, 1);
     check(!simulated_key && !security_authorized(), "no remote enrollment");
-    bonds_disconnected();
+    bonds_disconnected(0x13);
+    check(!security_enroll(), "open window for link loss");
+    bonds_connected(1);
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
+    bond_managers.passcodeCB(NULL, 1, 0, 1);
+    bonds_disconnected(0x08);
+    check(!security_window() && line_is("LINK 08", 0), "link error replaces stale passkey");
     check(!security_enroll(), "allow local enrollment");
     bonds_connected(1);
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
     simulated_flags = LINK_BOUND | LINK_ENCRYPTED | LINK_AUTHENTICATED;
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_COMPLETE, SUCCESS);
     check(!security_authorized() && !security_window(), "reject pairing without secure connections");
-    bonds_disconnected();
+    check(line_is("SC REQUIRED", 0), "local rejection is distinct from protocol errors");
+    bonds_disconnected(0x13);
+    check(!security_enroll(), "retry after rejection");
+    bonds_connected(1);
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_COMPLETE, 0x0B);
+    check(line_is("PAIR 0B", 0), "preserve stack failure even when SC did not complete");
+    bonds_disconnected(0x13);
     simulated_flags = 0;
     check(!security_enroll() && simulated_pair_mode == GAPBOND_PAIRING_MODE_WAIT_FOR_REQ, "open enrollment");
     bonds_connected(1);
@@ -214,7 +227,7 @@ static void pairing_restart(void)
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_BOND_SAVED, SUCCESS);
     check(security_authorized() && !security_window() &&
           simulated_pair_mode == GAPBOND_PAIRING_MODE_NO_PAIRING, "saved bond closes enrollment");
-    bonds_disconnected();
+    bonds_disconnected(0x13);
     check(!security_authorized(), "disconnect drops access");
     bonds_connected(2);
     simulated_flags = LINK_BOUND | LINK_ENCRYPTED;
@@ -227,7 +240,7 @@ static void pairing_restart(void)
     check(send(still(1)) == 0, "trusted upload");
     check(!security_forget() && simulated_erases && !security_authorized(), "forget revokes link");
     check(badge_cfg.ble_security == SECURITY_PAIRED, "forget stays protected");
-    bonds_disconnected();
+    bonds_disconnected(0x13);
     check(!security_select(SECURITY_DISABLED) && security_authorized(), "physical recovery");
 }
 

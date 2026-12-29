@@ -58,12 +58,22 @@ void bonds_connected(uint16_t handle)
     revoked = pairing = issued = saved = 0;
 }
 
-void bonds_disconnected(void)
+// Keep the stack's hex status visible after a failed attempt. No key material.
+static void report_error(char *label, uint8_t code)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    label[5] = digits[code >> 4];
+    label[6] = digits[code & 15];
+    security_message(label);
+}
+
+void bonds_disconnected(uint8_t reason)
 {
     connection = GAP_CONNHANDLE_INIT;
-    if (issued && security_window()) {
+    if ((pairing || issued) && security_window()) {
         security_close();
-        security_message("CANCELLED");
+        char label[] = "LINK 00";
+        report_error(label, reason);
     }
     pairing = issued = saved = 0;
 }
@@ -77,8 +87,15 @@ int radio_pairable(int enable)
 {
     if (enable && (!configured || connection != GAP_CONNHANDLE_INIT))
         return -1;
-    return bond_option(GAPBOND_PERI_PAIRING_MODE,
-                       enable ? GAPBOND_PAIRING_MODE_WAIT_FOR_REQ : GAPBOND_PAIRING_MODE_NO_PAIRING);
+#ifdef BADGE_SC
+    if (enable && sc_prepare()) return -1;
+#endif
+    int result = bond_option(GAPBOND_PERI_PAIRING_MODE,
+                             enable ? GAPBOND_PAIRING_MODE_WAIT_FOR_REQ : GAPBOND_PAIRING_MODE_NO_PAIRING);
+#ifdef BADGE_SC
+    if (!enable || result) sc_cancel();
+#endif
+    return result;
 }
 
 int radio_trusted(void)
@@ -120,8 +137,13 @@ static void passcode(uint8_t *addr, uint16_t handle, uint8_t inputs, uint8_t out
     return;
 #endif
     security_display(key);
-    if (GAPBondMgr_PasscodeRsp(handle, SUCCESS, key) != SUCCESS)
+    bStatus_t result = GAPBondMgr_PasscodeRsp(handle, SUCCESS, key);
+    if (result != SUCCESS) {
+        security_close();
         radio_disconnect();
+        char label[] = "CODE 00";
+        report_error(label, result);
+    }
 }
 
 static void pair_state(uint16_t handle, uint8_t state, uint8_t status)
@@ -136,15 +158,23 @@ static void pair_state(uint16_t handle, uint8_t state, uint8_t status)
         }
     }
 #ifdef BADGE_SC
-    if ((pairing || issued) && (state == GAPBOND_PAIRING_STATE_COMPLETE || state == GAPBOND_PAIRING_STATE_BOND_SAVED ||
-                   state == GAPBOND_PAIRING_STATE_BONDED) && (!issued || !sc_verified() || !security_window()))
-        status = FAILURE;
+    int completed = state == GAPBOND_PAIRING_STATE_COMPLETE ||
+                    state == GAPBOND_PAIRING_STATE_BOND_SAVED ||
+                    state == GAPBOND_PAIRING_STATE_BONDED;
+    if (status == SUCCESS && (pairing || issued) && completed &&
+        (!issued || !sc_verified() || !security_window())) {
+        security_close();
+        radio_disconnect();
+        security_message("SC REQUIRED");
+        return;
+    }
 #endif
     if (status != SUCCESS) {
         radio_disconnect();
         if (security_window()) {
             security_close();
-            security_message("FAILED");
+            char label[] = "PAIR 00";
+            report_error(label, status);
         }
         return;
     }

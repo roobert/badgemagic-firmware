@@ -24,3 +24,9 @@ The firmware template contains a single empty 32-byte field. Manager supplies a 
 Read F058 under F055 before uploading or subscribing. This read-only status returns 0x10 for Disabled and 0x11 for Paired. Insufficient authentication on a protected read lets the host initiate Bluetooth security. The badge accepts new pairing only during local enrollment. Do not send credentials to F058 or FEE1. Wait for successful status discovery before sending commands. There is no application unlock operation.
 
 The WCH bond manager uses four 256-byte data flash pages starting at 0x6000. The EEPROM callbacks follow the [WCH HAL example](https://github.com/openwch/ch583/blob/main/EVT/EXAM/BLE/HAL/MCU.c). The build requests Secure Connections and authenticated passkey pairing. Verify negotiation, persistence after reboot, revocation and host behavior on hardware before deployment. The simulator injects link flags and callback events and cannot establish a real Bluetooth bond.
+
+## If pairing stops
+
+The badge prepares a fresh public key before starting the countdown. Studio reads F058 on its own before requesting any other characteristics. A disconnect during this read shows the elapsed time in Studio.
+
+Record the badge's **error label**, never the passkey. LINK xx is the controller's disconnect reason, PAIR xx is the pairing callback status and CODE xx means the stack rejected the local passkey response. These numbers are hexadecimal. SC REQUIRED means the badge rejected an incomplete secure pairing. EXPIRED means the local enrollment window closed.
