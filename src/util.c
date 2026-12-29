@@ -34,7 +34,12 @@ void fb_displays(char *s, int len, int col, int row, uint16_t *fb)
  * badge. This one keeps HEAP_STACK_RESERVE bytes for the stack and makes
  * malloc() return NULL beyond that.
  */
-#define HEAP_STACK_RESERVE (2048)
+#ifdef BADGE_SC
+// RV32 P-256 uses about 4.6 KiB plus WCH and interrupt frames.
+#define HEAP_STACK_RESERVE 6144
+#else
+#define HEAP_STACK_RESERVE 2048
+#endif
 
 void *_sbrk(ptrdiff_t incr)
 {

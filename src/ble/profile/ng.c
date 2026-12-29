@@ -13,7 +13,8 @@ static const gattAttrType_t service = {2, (uint8_t *)&ServiceUUID};
 
 static const uint16_t TxCharUUID = 0xF056;
 static uint8_t TxCharProps = GATT_PROP_READ | GATT_PROP_NOTIFY;
-static uint8_t TxCharVal[256];
+// Payloads are passed directly to the callbacks. No buffered readback.
+static uint8_t TxCharVal[1];
 static uint16_t TxLen;
 
 static const uint16_t RxCharUUID = 0xF057;

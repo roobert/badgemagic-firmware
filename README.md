@@ -4,7 +4,7 @@
 
 Hardware details and information to build an open firmware for Bluetooth LED badges, compatible with [Badge Magic app](https://github.com/fossasia/badgemagic-app)
 
-See [Bluetooth security](src/BLEsecurity.md) for Disabled and Paired modes.
+For the two-key single-boot fork use [the B1144C build and installation steps](B1144C.md#secure-connections-build). Only `make b1144c` enables the Secure Connections provider. See [Bluetooth security](src/BLEsecurity.md) for Disabled and Paired modes.
 
 ## Supported Hardware
 

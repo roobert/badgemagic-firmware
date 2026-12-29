@@ -5,7 +5,7 @@
 
 #include "heap.h"
 
-#define LIMIT (2500) // bytes that are left on the badge, stack taken off
+#define LIMIT (896) // bytes that are left on the badge, stack taken off
 
 struct block {
 	long size; // with this header

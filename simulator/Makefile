@@ -9,7 +9,7 @@ SEED ?= 1
 ROUNDS ?= 5000
 
 FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
-	legacyctrl security ble/bonds ngctrl offlog pong power resource util xbm util/crc
+	legacyctrl security ble/bonds ble/provider ngctrl offlog pong power resource util xbm util/crc
 SIMULATOR = hardware sim tests random live
 
 CFLAGS = -std=gnu17 -g -O1
@@ -18,16 +18,21 @@ ifeq ($(shell uname -s),Darwin)
 CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-error=incompatible-function-pointer-types
 endif
 INCLUDES = -Istub -I. -I$(SRC) -I../CH5xx_ble_firmware_library/BLE
-VERSIONS = -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
+VERSIONS = -DBADGE_SC -DSC_TEST -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
 HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h $(SRC)/ble/*.h)
 
 FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
-OBJECTS = $(FIRMWARE_OBJECTS) $(SIMULATOR:%=$(BUILD)/%.o)
+OBJECTS = $(FIRMWARE_OBJECTS) $(BUILD)/sc.o $(SIMULATOR:%=$(BUILD)/%.o)
 PROGRAMS = $(BUILD)/sim $(BUILD)/sim-guard
 
 test: $(PROGRAMS)
+	zig test $(SRC)/ble/sc.zig -O ReleaseSafe
 	$(BUILD)/sim
 	$(BUILD)/sim-guard
+
+$(BUILD)/sc.o: $(SRC)/ble/sc.zig Makefile
+	@mkdir -p $(@D)
+	zig build-obj $< -O ReleaseSmall -femit-bin=$@
 
 random: $(PROGRAMS)
 	$(BUILD)/sim random $(ROUNDS) $(SEED)

@@ -2,13 +2,14 @@
 #include <string.h>
 
 #include "sim.h"
+#include "font3x5.h"
 #include "security.h"
 #include "ble/bonds.h"
 #include "util/crc.h"
 #include <stddef.h>
 
 /* Entries of the menu */
-enum { ENTRY_ANIMATION, ENTRY_PAIRING, ENTRY_CLOCK, ENTRY_GAMES, ENTRY_SECURITY, ENTRY_OFF };
+enum { ENTRY_ANIMATION, ENTRY_BLUETOOTH, ENTRY_CLOCK, ENTRY_GAMES, ENTRY_OFF };
 
 /* Boots with picture 1 on the display */
 static void start_with_message(void)
@@ -63,8 +64,8 @@ static void menu(void)
 static void pairing(void)
 {
 	start_with_message();
-	open_entry(ENTRY_PAIRING);
-	check(mode == DOWNLOAD, "BT-PAIRING opens");
+	open_entry(ENTRY_BLUETOOTH);
+	check(mode == MENU, "Bluetooth status opens");
 	run(1500);
 	press(&key1, TAP);
 	check(seen.advertising, "Bluetooth is on");
@@ -72,8 +73,8 @@ static void pairing(void)
 	check(mode == NORMAL && shows(1), "after 10 s the message is back");
 	check(seen.advertising, "Bluetooth stays on");
 
-	open_entry(ENTRY_PAIRING);
-	check(send(still(2)) == 0, "a message is accepted in BT-PAIRING");
+	open_entry(ENTRY_BLUETOOTH);
+	check(send(still(2)) == 0, "a message is accepted in the Bluetooth menu");
 	run(1000);
 	check(shows(2), "and displayed");
 }
@@ -128,22 +129,36 @@ static void games(void)
 	}
 }
 
+static int line_is(const char *text, int row)
+{
+    for (unsigned x = 0; x < 44; ++x) {
+        unsigned expected = x / 4 < strlen(text) ? font3x5[text[x / 4] - ' '][x % 4] : 0;
+        if (((fb[x] >> row) & 31u) != expected) return 0;
+    }
+    return 1;
+}
+
 static void pairing_setup(void)
 {
     start();
     check(security_authorized() && !badge_cfg.ble_security, "open on blank flash");
     check(security_enroll() != 0, "cannot enroll while open");
-    open_entry(ENTRY_SECURITY);
-    press(&key2, TAP);
+    open_entry(ENTRY_BLUETOOTH);
+    check(line_is("OPEN TO ALL", 0) && line_is(">SET PAIRED", 6), "open state and action");
     press(&key2, HOLD);
+    check(line_is("NOT PAIRED", 0) && line_is(">PAIR NEW", 6), "paired mode without bonds");
     check(badge_cfg.ble_security == SECURITY_PAIRED, "paired mode selected");
     check(send(still(1)) != 0, "untrusted upload rejected");
     uint8_t packet[16] = "1234";
     check(legacy_ble_rx(packet, 16) != 0, "legacy credential rejected");
     run(12000);
-    open_entry(ENTRY_PAIRING);
+    open_entry(ENTRY_BLUETOOTH);
+    press(&key2, HOLD);
     check(security_window(), "pairing window open");
-    run(61000);
+    check(line_is("SCAN IN APP", 0) && line_is("PAIR IN 60S", 6), "pairing instructions");
+    run(1000);
+    check(line_is("PAIR IN 59S", 6), "live countdown");
+    run(60000);
     check(!security_window() && mode != DOWNLOAD, "pairing timeout");
 }
 
@@ -160,11 +175,26 @@ static void pairing_restart(void)
     bond_managers.passcodeCB(NULL, 1, 0, 1);
     check(!simulated_key && !security_authorized(), "no remote enrollment");
     bonds_disconnected();
+    check(!security_enroll(), "allow local enrollment");
+    bonds_connected(1);
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
+    simulated_flags = LINK_BOUND | LINK_ENCRYPTED | LINK_AUTHENTICATED;
+    bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_COMPLETE, SUCCESS);
+    check(!security_authorized() && !security_window(), "reject pairing without secure connections");
+    bonds_disconnected();
+    simulated_flags = 0;
     check(!security_enroll() && simulated_pair_mode == GAPBOND_PAIRING_MODE_WAIT_FOR_REQ, "open enrollment");
     bonds_connected(1);
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_STARTED, SUCCESS);
     bond_managers.passcodeCB(NULL, 1, 0, 1);
     check(simulated_key && simulated_key <= 999999, "display passkey");
+    extern gapEccCBs_t *simulated_ecc;
+    uint8_t pub[64], priv[32], peer[64], other[32], a[32], b[32], tag[16];
+    check(simulated_ecc && !simulated_ecc->gen_key_pair(pub,priv) &&
+          !simulated_ecc->gen_key_pair(peer,other) && memcmp(pub,peer,64), "independent keys");
+    check(!simulated_ecc->gen_dhkey(pub,pub+32,other,a) &&
+          !simulated_ecc->gen_dhkey(peer,peer+32,priv,b) && !memcmp(a,b,32), "shared secret agrees");
+    check(!simulated_ecc->alg_f6(a,a,b,priv,pub,0,pub,0,peer,tag), "SC check dispatched");
     simulated_flags = LINK_ENCRYPTED | LINK_AUTHENTICATED;
     check(!security_authorized(), "no access until bonded");
     bond_managers.pairStateCB(1, GAPBOND_PAIRING_STATE_BOND_SAVED, SUCCESS);
@@ -185,6 +215,25 @@ static void pairing_restart(void)
     check(badge_cfg.ble_security == SECURITY_PAIRED, "forget stays protected");
     bonds_disconnected();
     check(!security_select(SECURITY_DISABLED) && security_authorized(), "physical recovery");
+}
+
+static void provider_setup(void)
+{
+    extern uint8_t test_seed[32];
+    extern gapEccCBs_t *simulated_ecc;
+    start();
+    check(!radio_error() && simulated_ecc, "registered before enabling SC");
+    uint8_t pub[64], priv[32], next[64];
+    check(!simulated_ecc->gen_key_pair(pub,priv), "key generated");
+    bonds_init();
+    check(!simulated_ecc->gen_key_pair(next,priv) && memcmp(pub,next,64), "fresh boot keys");
+    simulated_ecc = NULL;
+    uint8_t enable = TRUE;
+    check(GAPBondMgr_SetParameter(GAPBOND_PERI_SC_PROTECTION,1,&enable) == bleNoResources,
+          "SDK refuses missing provider");
+    test_seed[0] = 0;
+    bonds_init();
+    check(radio_error() && security_select(SECURITY_PAIRED) && !simulated_ecc, "no seed fails closed");
 }
 
 static void storage_bounds(void)
@@ -750,7 +799,7 @@ static void quick_taps(void)
 	}
 	run(200);
 	press(&key2, HOLD);
-	check(seen.power_off, "five quick taps lead to OFF");
+	check(seen.power_off, "four quick taps lead to OFF");
 }
 
 static void bouncing_key(void)
@@ -983,7 +1032,8 @@ const struct test tests[] = {
 	{ "pairing", pairing },
 	{ "clock", clock_mode },
 	{ "games", games },
-    { "pairing", pairing_setup, pairing_restart },
+    { "secure_pairing", pairing_setup, pairing_restart },
+    { "provider", provider_setup },
     { "storage", storage_bounds },
     { "migration", migrate_security },
 	{ "off_with_key1", off_with_key1 },

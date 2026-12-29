@@ -1,10 +1,20 @@
 #include "bonds.h"
+#include "provider.h"
 #include "ISP583.h"
 #include "../security.h"
 #include "../config.h"
 
 static uint16_t connection = GAP_CONNHANDLE_INIT;
-static uint8_t configured, revoked, issued, saved;
+static uint8_t configured, revoked, issued, saved, pairing;
+static const char *setup_failure = "BT INIT";
+
+const char *radio_error(void) { return setup_failure; }
+int radio_connected(void) { return connection != GAP_CONNHANDLE_INIT; }
+int radio_count(void)
+{
+    uint8_t count = 0;
+    return GAPBondMgr_GetParameter(GAPBOND_BOND_COUNT, &count) == SUCCESS ? count : -1;
+}
 
 // The WCH callbacks receive EEPROM byte addresses and 32-bit word counts.
 #define BOND_END (BOND_START + BOND_PAGES * EEPROM_PAGE_SIZE)
@@ -22,6 +32,9 @@ static uint32_t bond_write(uint32_t addr, uint32_t words, uint32_t *data)
     if (addr < BOND_START || addr >= BOND_END || words > (BOND_END - addr) / 4 ||
         addr % EEPROM_PAGE_SIZE || !words)
         return 1;
+#ifdef BADGE_SC
+    if ((pairing || issued) && (!issued || !sc_verified() || revoked)) return 1;
+#endif
     if (EEPROM_ERASE(addr, words * 4))
         return 1;
     return EEPROM_WRITE(addr, data, words * 4);
@@ -39,7 +52,10 @@ void bonds_storage(bleConfig_t *cfg)
 void bonds_connected(uint16_t handle)
 {
     connection = handle;
-    revoked = issued = saved = 0;
+#ifdef BADGE_SC
+    sc_reset_link();
+#endif
+    revoked = pairing = issued = saved = 0;
 }
 
 void bonds_disconnected(void)
@@ -49,7 +65,7 @@ void bonds_disconnected(void)
         security_close();
         security_message("CANCELLED");
     }
-    issued = saved = 0;
+    pairing = issued = saved = 0;
 }
 
 static bStatus_t bond_option(uint16_t option, uint8_t value)
@@ -68,7 +84,7 @@ int radio_pairable(int enable)
 int radio_trusted(void)
 {
     uint16_t h = connection;
-    return configured && !revoked && !issued && h != GAP_CONNHANDLE_INIT &&
+    return configured && !revoked && !pairing && !issued && h != GAP_CONNHANDLE_INIT &&
            linkDB_State(h, LINK_ENCRYPTED) && linkDB_State(h, LINK_AUTHENTICATED) &&
            (saved || linkDB_State(h, LINK_BOUND));
 }
@@ -92,7 +108,17 @@ static void passcode(uint8_t *addr, uint16_t handle, uint8_t inputs, uint8_t out
         return;
     }
     issued = 1;
-    uint32_t key = 1 + tmos_rand() % 999999;
+    uint32_t key = 0;
+#ifdef BADGE_SC
+    if (sc_passkey(&key)) {
+        GAPBondMgr_PasscodeRsp(handle, FAILURE, 0);
+        radio_disconnect();
+        return;
+    }
+#else
+    radio_disconnect();
+    return;
+#endif
     security_display(key);
     if (GAPBondMgr_PasscodeRsp(handle, SUCCESS, key) != SUCCESS)
         radio_disconnect();
@@ -102,10 +128,18 @@ static void pair_state(uint16_t handle, uint8_t state, uint8_t status)
 {
     if (revoked || handle != connection || badge_cfg.ble_security != SECURITY_PAIRED)
         return;
-    if (state == GAPBOND_PAIRING_STATE_STARTED && !security_window()) {
-        radio_disconnect();
-        return;
+    if (state == GAPBOND_PAIRING_STATE_STARTED) {
+        pairing = 1;
+        if (!security_window()) {
+            radio_disconnect();
+            return;
+        }
     }
+#ifdef BADGE_SC
+    if ((pairing || issued) && (state == GAPBOND_PAIRING_STATE_COMPLETE || state == GAPBOND_PAIRING_STATE_BOND_SAVED ||
+                   state == GAPBOND_PAIRING_STATE_BONDED) && (!issued || !sc_verified() || !security_window()))
+        status = FAILURE;
+#endif
     if (status != SUCCESS) {
         radio_disconnect();
         if (security_window()) {
@@ -124,7 +158,7 @@ static void pair_state(uint16_t handle, uint8_t state, uint8_t status)
             security_close();
             security_message("PAIRED");
         }
-        issued = 0;
+        pairing = issued = 0;
     }
 }
 
@@ -135,10 +169,23 @@ gapBondCBs_t bond_managers = {
 
 void bonds_init(void)
 {
-    configured = !radio_pairable(0) &&
+    configured = 0;
+    setup_failure = "BT CONFIG";
+    if (radio_pairable(0)) return;
+#ifdef BADGE_SC
+    int result = sc_init();
+    if (result) {
+        setup_failure = result == -1 ? "FLASH USB" : "FLASH ERR";
+        return;
+    }
+    configured =
         !bond_option(GAPBOND_PERI_MITM_PROTECTION, TRUE) &&
         !bond_option(GAPBOND_PERI_IO_CAPABILITIES, GAPBOND_IO_CAP_DISPLAY_ONLY) &&
         !bond_option(GAPBOND_PERI_BONDING_ENABLED, TRUE) &&
         !bond_option(GAPBOND_ERASE_AUTO, FALSE) &&
         !bond_option(GAPBOND_PERI_SC_PROTECTION, TRUE);
+    if (configured) setup_failure = NULL;
+#else
+    setup_failure = "NO SC BUILD";
+#endif
 }

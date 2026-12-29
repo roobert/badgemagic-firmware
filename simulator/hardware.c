@@ -385,6 +385,7 @@ void tmos_memset(void *to, uint8_t value, uint32_t len) { memset(to, value, len)
 int ble_hardwareInit(void) { return 0; }
 void tmos_clockInit(void) {}
 void peripheral_init(void) { bonds_init(); }
+int ble_advertising(void) { return seen.advertising; }
 void ble_enable_advertise(void) { seen.advertising = true; }
 void ble_disable_advertise(void) { seen.advertising = false; }
 int legacy_registerService(void) { return 0; }
@@ -427,6 +428,15 @@ void led_write2dcol(int column, uint16_t first, uint16_t second)
 uint8_t simulated_flags, simulated_pair_mode;
 uint32_t simulated_key;
 unsigned simulated_erases;
+uint8_t test_seed[32] = {1};
+gapEccCBs_t *simulated_ecc;
+void GAPBondMgr_EccInit(gapEccCBs_t *cb) { simulated_ecc = cb; }
+bStatus_t GAPBondMgr_GetParameter(uint16_t param, void *value)
+{
+    if (param != GAPBOND_BOND_COUNT) return INVALIDPARAMETER;
+    *(uint8_t *)value = (simulated_flags & LINK_BOUND) != 0;
+    return SUCCESS;
+}
 
 uint8_t linkDB_State(uint16_t handle, uint8_t flag)
 {
@@ -441,6 +451,8 @@ bStatus_t GAPRole_TerminateLink(uint16_t handle)
 
 bStatus_t GAPBondMgr_SetParameter(uint16_t param, uint8_t len, void *value)
 {
+    if (param == GAPBOND_PERI_SC_PROTECTION && *(uint8_t *)value && !simulated_ecc)
+        return bleNoResources;
     if (param == GAPBOND_PERI_PAIRING_MODE)
         simulated_pair_mode = *(uint8_t *)value;
     if (param == GAPBOND_ERASE_ALLBONDS)

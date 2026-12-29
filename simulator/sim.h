@@ -26,7 +26,7 @@ extern int failures;
 enum { TAP = 150, HOLD = 700 };
 void press(volatile bool *key, int ms);
 void start(void);                 // boots and shows the badge its KEY1
-void open_entry(int entry);       // from the display, 0 is ANIMATION and 5 is OFF
+void open_entry(int entry);       // from the display, 0 is PLAY and 4 is POWER OFF
 
 /* Runs a part of a test in a process of its own, so that the badge starts again with
  * the flash as it is. The test itself must not let the firmware run then. */

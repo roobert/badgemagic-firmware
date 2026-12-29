@@ -236,12 +236,18 @@ all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET
 # Dedicated output and fresh objects keep other hardware and slot flags out.
 .PHONY: b1144c
 b1144c:
-	$(MAKE) -B all BUILD_DIR=build/b1144c KEY_COUNT=2 LED_T_PB6=1 \
+	rm -f build/b1144c/badgemagic-ch582.bin.b1144c
+	$(MAKE) -B all BUILD_DIR=build/b1144c BADGE_SC=1 KEY_COUNT=2 LED_T_PB6=1 \
 		KEY1_ACTIVE_LOW=0 SWAP_KEYS=0 HARDWARE_REV1=0 HARDWARE_REV3=0 SLOT=
+	@symbols=$$($(PREFIX)nm build/b1144c/$(TARGET).elf) && \
+		top=$$(echo "$$symbols" | awk '$$3 == "_eusrstack" {print $$1}') && \
+		end=$$(echo "$$symbols" | awk '$$3 == "_ebss" {print $$1}') && \
+		test -n "$$top" && test -n "$$end" && test $$((0x$$top - 0x$$end)) -ge 7040 || \
+		{ echo "B1144C requires 6144 bytes of stack and 896 bytes of heap"; exit 1; }
 	@cd build/b1144c && { \
 		if command -v shasum >/dev/null; then hash=$$(shasum -a 256 badgemagic-ch582.bin); \
 		else hash=$$(sha256sum badgemagic-ch582.bin); fi && \
-		echo "B1144C single 2 PB6 $${hash%% *}" > badgemagic-ch582.bin.b1144c; \
+		echo "B1144C single 2 PB6 SC1 $${hash%% *}" > badgemagic-ch582.bin.b1144c; \
 	}
 
 
@@ -254,6 +260,14 @@ OBJECTS = $(addprefix $(BUILD_DIR)/, $(C_SOURCES:.c=.o))
 
 # list of ASM program objects
 OBJECTS += $(addprefix $(BUILD_DIR)/, $(ASM_SOURCES:.S=.o))
+
+ifeq ($(BADGE_SC),1)
+CFLAGS += -DBADGE_SC
+OBJECTS += $(BUILD_DIR)/src/ble/provider.o $(BUILD_DIR)/src/ble/sc.o
+$(BUILD_DIR)/src/ble/sc.o: src/ble/sc.zig Makefile
+	@mkdir -p $(@D)
+	zig build-obj $< -target riscv32-freestanding -mcpu=generic_rv32+m+a+c -O ReleaseSmall -femit-bin=$@ -femit-asm=$(@:.o=.s)
+endif
 
 $(BUILD_DIR)/%.o: %.c Makefile
 	@mkdir -pv $(dir $@)

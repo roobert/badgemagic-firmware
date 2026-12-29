@@ -5,11 +5,19 @@
 ## First connection
 
 1. Disconnect active clients. On a two-button badge, tap to move and hold KEY1 to select.
-2. Select SECURITY → PAIRED. Reopen SECURITY and select PAIR NEW. The BT-PAIRING shortcut also opens enrollment in Paired mode.
+2. Open BLUETOOTH. If it says OPEN TO ALL, hold to select SET PAIRED. When it shows NOT PAIRED, hold to select PAIR NEW. If another client is connected, choose DISCONNECT first.
 3. Connect within 60 seconds. Type the six digits shown on the badge into the operating system pairing dialog, including leading zeros. Hold KEY1 to cancel.
 4. Disconnect and reconnect to check bond reuse. Only one host connection is supported at a time. Trust applies to the host and may be shared by its apps.
 
-Use SECURITY → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Selecting DISABLED clears trust and allows open access. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
+Use BLUETOOTH → FORGET ALL to revoke stored bonds and stay in Paired mode. Remove stale pairing records on the host as well. Selecting SET OPEN clears trust and allows open access. Existing protected settings migrate to Paired with the old code discarded. Open settings and blank devices default to Disabled. Invalid nonblank settings default to Paired.
+
+The top row alternates the current trust state with the radio state. ADVERTISING means the badge can be discovered. PAIRED followed by a number counts stored bonds. TRUSTED means this link has access. CONNECTED alone does not establish trust. The arrow marks the action you can take. Confirm SET OPEN or FORGET ALL with a second hold, or tap to cancel.
+
+Use Badge Manager → Badge settings → Scan for badges during the countdown. Discovery uses the advertised FEE0 service. There is no need to select the badge in the system Bluetooth list. If the badge shows FLASH USB, install through an SC1-aware Manager. FLASH ERR indicates boot counter storage failed. BT CONFIG means the stack rejected security setup. Neither error permits enrollment.
+
+## Provisioning
+
+The firmware template contains a single empty 32-byte field. Manager supplies a new random seed at installation. The seed lives in code flash. Protect physical and programming access. Two alternating EEPROM pages at 0x6400 and 0x6500 record a verified boot counter. HMAC-SHA-256 derives separate blocks for private scalars and passkeys from the installation seed and boot and request counters. Do not restore an older EEPROM snapshot or erase EEPROM without reprovisioning. The provider uses Zig standard library P-256 and AES-CMAC and the [Bluetooth Core, Vol 3 Part H](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core-61/out/en/host/security-manager-specification.html) test vectors.
 
 ## Protocol
 

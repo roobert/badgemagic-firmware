@@ -1,5 +1,7 @@
 # Simulator
 
+Requires Zig 0.16.0 for the shared native pairing provider. Run `make test` here for the host tests. After `make b1144c` at the repository root, `sh simulator/test_rv32.sh` there runs the target object with QEMU and checks its stack usage.
+
 Runs the real source of the firmware on a PC, including its `main()`. Time, keys, pins, the task system of the Bluetooth library, the clock and the data flash are simulated in `hardware.c`. The tests press keys, send messages and look at what is on the display.
 
 ```sh
@@ -27,7 +29,7 @@ Responses contain state, result, security flag, heap peak, heap errors
 and 44 hex columns. Successful previews append a seventh field with the
 accepted 16-byte legacy packets as hex. The simulator never writes hardware.
 
-There are two programs. `build/sim` has a heap like the one on the badge: the same rounding and only 2500 bytes. `build/sim-guard` has no limit but finds writes behind the end of a block, writes after `free()` and blocks that are freed twice.
+There are two programs. `build/sim` has a heap like the one on the badge: the same rounding and a conservative 896-byte limit. `build/sim-guard` has no limit but finds writes behind the end of a block, writes after `free()` and blocks that are freed twice.
 
 ```sh
 build/sim -v menu            # one test, with every step

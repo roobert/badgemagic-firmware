@@ -7,7 +7,7 @@
 #define ALIGN_8BIT(x) (ALIGN_1BYTE(x) * 8)
 
 typedef struct {
-	uint8_t *bits;
+	const uint8_t *bits;
 	int     w; // Width
 	int     h; // Height
 	int     fh; // Frame height

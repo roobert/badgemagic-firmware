@@ -1,6 +1,8 @@
 #ifndef __UTILS_H__
 #define __UTILS_H__
 
+#define USB_INTERFACE_COUNT 3
+
 #include "CH58x_common.h"
 
 enum USB_RESPONSE_TYPE {

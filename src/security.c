@@ -17,6 +17,12 @@ int security_window(void)
            (uint32_t)(TMOS_GetSystemClock() - opened) < 60u * 1600;
 }
 
+unsigned security_seconds(void)
+{
+    uint32_t elapsed = (uint32_t)(TMOS_GetSystemClock() - opened) / 1600;
+    return enrolling && elapsed < 60 ? 60 - elapsed : 0;
+}
+
 void security_close(void)
 {
     enrolling = 0;
@@ -50,7 +56,7 @@ int security_forget(void)
 
 int security_select(uint8_t mode)
 {
-    if (mode > SECURITY_PAIRED)
+    if (mode > SECURITY_PAIRED || (mode == SECURITY_PAIRED && radio_error()))
         return -1;
     uint8_t previous = badge_cfg.ble_security;
     if (previous == mode)

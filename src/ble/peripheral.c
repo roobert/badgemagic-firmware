@@ -260,6 +260,13 @@ static uint16 peripheral_task(uint8 task_id, uint16 events)
 	return 0;
 }
 
+int ble_advertising(void)
+{
+    uint8_t state = 0;
+    return GAPRole_GetParameter(GAPROLE_STATE, &state) == SUCCESS &&
+           (state & GAPROLE_STATE_ADV_MASK) == GAPROLE_ADVERTISING;
+}
+
 void ble_enable_advertise()
 {
 	uint8 e = TRUE;

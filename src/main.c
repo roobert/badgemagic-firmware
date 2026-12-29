@@ -112,21 +112,10 @@ enum MODES {
 };
 
 static int menu_cursor=0;
-#define MENU_ITEMS_COUNT 6
-static const char *menu_labels[] = {
-	"ANIMATION",
-	"BT-PAIRING",
-	"CLOCK MODE",
-	"GAMES",
-	"SECURITY",
-	"OFF"
+enum { MENU_IDX_ANIMATION, MENU_IDX_BLE, MENU_IDX_CLOCK, MENU_IDX_GAMES, MENU_IDX_OFF, MENU_ITEMS_COUNT };
+static const char *menu_labels[MENU_ITEMS_COUNT] = {
+    "PLAY", "BLUETOOTH", "CLOCK", "GAMES", "POWER OFF"
 };
-#define MENU_IDX_ANIMATION 0
-#define MENU_IDX_BLE       1
-#define MENU_IDX_CLOCK     2
-#define MENU_IDX_GAMES     3
-#define MENU_IDX_SECURITY  4
-#define MENU_IDX_OFF       5
 
 #define ANI_BASE_SPEED_T      (200000) // uS
 #define ANI_MARQUE_SPEED_T    (100000) // uS
@@ -146,6 +135,10 @@ static const char *menu_labels[] = {
 #define STOPWATCH_TICK  	(1 << 6)
 #define BLE_OFF_DONE 		(1 << 7)
 #define MENU_IDLE           (1 << 8)
+#define BT_REFRESH          (1 << 9)
+static int bt_menu, showing_code;
+static void bt_refresh(void);
+static void bt_stop(void);
 
 typedef enum {
     SW_STOPPED,
@@ -344,7 +337,12 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 		return events ^ STOPWATCH_TICK;
 	}
 
-	if (events & MENU_IDLE) {
+	if (events & BT_REFRESH) {
+        if (bt_menu) bt_refresh();
+        return events ^ BT_REFRESH;
+    }
+
+    if (events & MENU_IDLE) {
 		enter_animation_mode();
 		return events ^ MENU_IDLE;
 	}
@@ -453,6 +451,7 @@ uint8_t streaming_setting(uint8_t *params, uint16_t len)
 {
 	if (params[0] == 0x00) { // enter streaming mode
 		menu_idle_stop();
+        bt_stop();
 		games_stop();
 		stop_all_animation();
 		streaming_enabled = 1;
@@ -542,7 +541,9 @@ void security_display(uint32_t key)
     }
     digits[6] = 0;
     memset(fb, 0, sizeof(fb));
-    fb_puts(digits, 6, 4, 2);
+    showing_code = 1;
+    fb_puts_small("ENTER CODE", 10, 2, 0);
+    fb_puts_small(digits, 6, 10, 6);
 }
 
 // The BLE stack runs on the RTC, setting it drops the connection. So the RTC is
@@ -653,38 +654,13 @@ static void menu_select(){
             mode_setup_normal();
             break;
         case MENU_IDX_BLE:
-			mode = DOWNLOAD;
-			menu_idle_start();
-			btn_onOnePress(KEY1, NULL);
-			btn_onOnePress(KEY2, NULL);
-			btn_onLongPress(KEY1, NULL);
-			btn_onLongPress(KEY2, return_to_menu);
-            ble_enable_advertise();
-#if HW_KEY_COUNT == 4
-            auxbtn_onOnePress(KEY4, return_to_menu);
-#else
-            btn_onLongPress(KEY1, return_to_menu);
-#endif
-            if (badge_cfg.ble_security == SECURITY_PAIRED) {
-                if (security_enroll()) {
-                    security_message("BUSY");
-                    break;
-                }
-                menu_idle_stop();
-                memset(fb, 0, sizeof(fb));
-                fb_puts_small("PAIR 60S", 8, 6, 3);
-            } else {
-                start_ble_animation();
-            }
-			break;
+            enter_security_submenu();
+            break;
         case MENU_IDX_CLOCK:
             enter_clock_submenu();
             break;
         case MENU_IDX_GAMES:
             enter_games_submenu();
-            break;
-        case MENU_IDX_SECURITY:
-            enter_security_submenu();
             break;
         case MENU_IDX_OFF:
             mode = POWER_OFF;
@@ -791,65 +767,158 @@ static void clock_submenu_select()
     }
 }
 
-enum { PAIR_NEW = 2, FORGET_ALL, SECURITY_BACK, SECURITY_ITEMS };
-static const char *security_labels[] = {
-    "DISABLED", "PAIRED", "PAIR NEW", "FORGET ALL", "BACK"
+// The top row is live state. Only the arrow row is an action.
+enum { BT_DROP, BT_ENABLE, BT_PAIR, BT_FORGET, BT_OPEN, BT_BACK, BT_ITEMS };
+static const char *bt_actions[] = {
+    "DISCONNECT", "SET PAIRED", "PAIR NEW", "FORGET ALL", "SET OPEN", "BACK"
 };
-static int security_submenu_sel;
+static int bt_action, bt_confirm;
+static uint32_t bt_changed;
+
+static void bt_stop(void)
+{
+    bt_menu = showing_code = 0;
+    tmos_stop_task(common_taskid, BT_REFRESH);
+}
+
+static void bt_rows(const char *state, const char *action, int arrow)
+{
+    memset((void *)fb, 0, sizeof(fb));
+    fb_puts_small((char *)state, strlen(state), 0, 0);
+    if (arrow) fb_putchar_small('>', 0, 6);
+    fb_puts_small((char *)action, strlen(action), arrow ? 4 : 0, 6);
+}
+
+static int bt_available(int item)
+{
+    switch (item) {
+    case BT_DROP: return radio_connected();
+    case BT_ENABLE: return !badge_cfg.ble_security && !radio_connected() && !radio_error();
+    case BT_PAIR: return badge_cfg.ble_security && !radio_connected() && !radio_error();
+    case BT_FORGET: return badge_cfg.ble_security && radio_count() > 0;
+    case BT_OPEN: return badge_cfg.ble_security;
+    default: return 1;
+    }
+}
+
+static void bt_advance(void)
+{
+    do { bt_action = (bt_action + 1) % BT_ITEMS; } while (!bt_available(bt_action));
+    bt_confirm = 0;
+    bt_changed = TMOS_GetSystemClock();
+}
+
+static void bt_refresh(void)
+{
+    char label[12];
+    if (mode == DOWNLOAD) {
+        if (showing_code || !security_window()) return;
+        unsigned seconds = security_seconds();
+        strcpy(label, "PAIR IN 00S");
+        label[8] += seconds / 10;
+        label[9] += seconds % 10;
+        bt_rows(radio_connected() ? "CONNECTING" : ble_advertising() ? "SCAN IN APP" : "NOT ON AIR", label, 0);
+        return;
+    }
+    if (mode != MENU) return;
+    if (!bt_available(bt_action)) {
+        bt_action = BT_ITEMS - 1;
+        bt_advance();
+    }
+    if (bt_confirm) {
+        bt_rows(bt_action == BT_FORGET ? "FORGET ALL?" : "OPEN TO ALL", "HOLD YES", 1);
+        return;
+    }
+    const char *state = radio_error();
+    int link = radio_connected();
+    if (!state && ((TMOS_GetSystemClock() - bt_changed) / 3200) % 2)
+        state = link ? (radio_trusted() ? "TRUSTED" : "CONNECTED") :
+                ble_advertising() ? "ADVERTISING" : "NOT ON AIR";
+    if (!state && !badge_cfg.ble_security) state = "OPEN TO ALL";
+    if (!state) {
+        int count = radio_count();
+        if (count < 0) state = "BOND ERROR";
+        else if (!count) state = "NOT PAIRED";
+        else {
+            strcpy(label, "PAIRED 0");
+            label[7] += count > 9 ? 9 : count;
+            state = label;
+        }
+    }
+    bt_rows(state, bt_actions[bt_action], 1);
+}
+
+static void bt_result_back(void) { enter_security_submenu(); }
 
 void security_message(const char *text)
 {
     streaming_enabled = 0;
     return_to_menu();
-    memset(fb, 0, sizeof(fb));
-    fb_puts_small((char *)text, strlen(text), 2, 3);
-    menu_idle_start();
-}
-
-static void disp_security_submenu(void)
-{
-    memset(fb, 0, sizeof(fb));
-    fb_puts_small("SECURITY", 8, 4, 0);
-    fb_putchar_small('>', 0, 6);
-    const char *label = security_labels[security_submenu_sel];
-    fb_puts_small((char *)label, strlen(label), 4, 6);
-    menu_idle_start();
+    bt_rows(text, "BLUETOOTH", 1);
+    btn_onOnePress(KEY1, return_to_menu);
+    btn_onOnePress(KEY2, return_to_menu);
+    btn_onLongPress(KEY1, bt_result_back);
+    btn_onLongPress(KEY2, bt_result_back);
 }
 
 static void security_submenu_nav(void)
 {
-    do {
-        security_submenu_sel = (security_submenu_sel + 1) % SECURITY_ITEMS;
-    } while ((security_submenu_sel == PAIR_NEW || security_submenu_sel == FORGET_ALL)
-             && badge_cfg.ble_security != SECURITY_PAIRED);
-    disp_security_submenu();
+    bt_advance();
+    bt_refresh();
+    menu_idle_start();
 }
 
 static void security_submenu_select(void)
 {
-    switch (security_submenu_sel) {
-    case SECURITY_BACK:
-        return_to_menu();
+    if (!bt_available(bt_action)) { bt_refresh(); return; }
+    if (!bt_confirm && (bt_action == BT_FORGET || bt_action == BT_OPEN)) {
+        bt_confirm = 1;
+        bt_refresh();
+        menu_idle_start();
         return;
-    case PAIR_NEW:
-        menu_cursor = MENU_IDX_BLE;
-        menu_select();
+    }
+    switch (bt_action) {
+    case BT_BACK: return_to_menu(); return;
+    case BT_DROP:
+        radio_disconnect();
+        enter_security_submenu();
         return;
-    case FORGET_ALL:
-        security_message(security_forget() ? "BUSY" : "FORGOTTEN");
+    case BT_ENABLE:
+        if (security_select(SECURITY_PAIRED)) security_message("SAVE ERROR");
+        else enter_security_submenu();
         return;
-    default:
-        if (security_select(security_submenu_sel))
-            security_message("ERROR");
-        else
-            security_message(badge_cfg.ble_security ? "PAIRED" : "DISABLED");
+    case BT_OPEN:
+        security_message(security_select(SECURITY_DISABLED) ? "SAVE ERROR" : "OPEN TO ALL");
+        return;
+    case BT_FORGET:
+        security_message(security_forget() ? "ERASE ERROR" : "FORGOTTEN");
+        return;
+    case BT_PAIR:
+        if (security_enroll()) {
+            security_message(radio_connected() ? "CONNECTED" : radio_error() ? radio_error() : "PAIR ERROR");
+            return;
+        }
+        mode = DOWNLOAD;
+        menu_idle_stop();
+        btn_onOnePress(KEY1, return_to_menu);
+        btn_onOnePress(KEY2, return_to_menu);
+        btn_onLongPress(KEY1, return_to_menu);
+        btn_onLongPress(KEY2, return_to_menu);
+#if HW_KEY_COUNT == 4
+        auxbtn_onOnePress(KEY3, return_to_menu);
+#endif
+        bt_refresh();
+        return;
     }
 }
 
 static void enter_security_submenu(void)
 {
     stop_all_animation();
-    security_submenu_sel = badge_cfg.ble_security;
+    bt_stop();
+    if (!radio_connected()) ble_enable_advertise();
+    bt_menu = 1;
+    bt_action = BT_ITEMS - 1;
     btn_onOnePress(KEY1, security_submenu_nav);
     btn_onOnePress(KEY2, security_submenu_nav);
 #if HW_KEY_COUNT == 4
@@ -857,9 +926,10 @@ static void enter_security_submenu(void)
     auxbtn_onOnePress(KEY4, return_to_menu);
 #else
     btn_onLongPress(KEY1, security_submenu_select);
-    btn_onLongPress(KEY2, badge_cfg.ble_always_on ? security_submenu_select : return_to_menu);
+    btn_onLongPress(KEY2, security_submenu_select);
 #endif
-    disp_security_submenu();
+    security_submenu_nav();
+    tmos_start_reload_task(common_taskid, BT_REFRESH, 800);
 }
 
 static void enter_clock_submenu()
@@ -957,6 +1027,7 @@ static void enter_games_submenu(void)
 
 void return_to_menu()
 {
+    bt_stop();
     if (security_window()) {
         security_close();
         radio_disconnect();
@@ -1037,6 +1108,7 @@ void reload_bmlist()
 
 static void mode_setup_normal()
 {
+    bt_stop();
 	menu_idle_stop();
 	menu_cursor = MENU_IDX_ANIMATION; // holding the key again leads back here
 	btn_onOnePress(KEY2, bm_transition);
@@ -1176,7 +1248,7 @@ int main()
 	}
 #endif
 	xbm_t spl = {
-		.bits = &(badge_cfg.splash_bm_bits),
+		.bits = badge_cfg.splash_bm_bits,
 		.w = badge_cfg.splash_bm_w,
 		.h = badge_cfg.splash_bm_h,
 		.fh = badge_cfg.splash_bm_fh,
