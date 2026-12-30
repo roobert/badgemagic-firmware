@@ -29,4 +29,6 @@ The WCH bond manager uses four 256-byte data flash pages starting at 0x6000. The
 
 The badge prepares a fresh public key before starting the countdown. During PAIR NEW the badge requests security on connection through the WCH bond manager. Outside that window, new pairing is disabled. Studio reads F058 on its own before requesting any other characteristics. A disconnect during this read shows the elapsed time in Studio.
 
-Record the badge's **error label**, never the passkey. LINK xx is the controller's disconnect reason, PAIR xx is the pairing callback status and CODE xx means the stack rejected the local passkey response. These numbers are hexadecimal. SC REQUIRED means the badge rejected an incomplete secure pairing. EXPIRED means the local enrollment window closed.
+Record the badge's **error label**, never the passkey. DROP xx means the link ended before the pairing callbacks started. LINK xx means it ended during pairing. Both use the controller's disconnect reason. PAIR xx is the pairing callback status and CODE xx means the stack rejected the local passkey response. These numbers are hexadecimal. SC REQUIRED means the badge rejected an incomplete secure pairing. EXPIRED means the local enrollment window closed.
+
+During enrollment the badge requests a 15–30 ms connection interval, zero peripheral latency and a six-second supervision timeout if the initial timeout is shorter. The host decides whether to accept the request. The 60-second pairing window is independent of this link timeout.

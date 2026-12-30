@@ -1,4 +1,5 @@
 #include "bonds.h"
+#include <string.h>
 #include "provider.h"
 #include "ISP583.h"
 #include "../security.h"
@@ -70,9 +71,10 @@ static void report_error(char *label, uint8_t code)
 void bonds_disconnected(uint8_t reason)
 {
     connection = GAP_CONNHANDLE_INIT;
-    if ((pairing || issued) && security_window()) {
+    if (security_window()) {
         security_close();
-        char label[] = "LINK 00";
+        char label[8];
+        memcpy(label, pairing || issued ? "LINK 00" : "DROP 00", sizeof(label));
         report_error(label, reason);
     }
     pairing = issued = saved = 0;

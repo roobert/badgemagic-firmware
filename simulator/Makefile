@@ -25,10 +25,20 @@ FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
 OBJECTS = $(FIRMWARE_OBJECTS) $(BUILD)/sc.o $(SIMULATOR:%=$(BUILD)/%.o)
 PROGRAMS = $(BUILD)/sim $(BUILD)/sim-guard
 
-test: $(PROGRAMS)
+LINK_GC = -Wl,--gc-sections
+ifeq ($(shell uname -s),Darwin)
+LINK_GC = -Wl,-dead_strip
+endif
+
+test: $(PROGRAMS) $(BUILD)/test-link
+	$(BUILD)/test-link
 	zig test $(SRC)/ble/sc.zig -O ReleaseSafe
 	$(BUILD)/sim
 	$(BUILD)/sim-guard
+
+$(BUILD)/test-link: test_link.c $(SRC)/ble/peripheral.c $(HEADERS) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CFLAGS) $(INCLUDES) $(VERSIONS) -ffunction-sections -fdata-sections $(LINK_GC) $< -o $@
 
 $(BUILD)/sc.o: $(SRC)/ble/sc.zig Makefile
 	@mkdir -p $(@D)

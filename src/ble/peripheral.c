@@ -2,6 +2,7 @@
 #include "setup.h"
 #include "../config.h"
 #include "bonds.h"
+#include "../security.h"
 #ifdef OTA_ENABLED
 #include "ota.h"
 #include "profile/OTAprofile.h"
@@ -66,16 +67,15 @@ typedef struct
 	uint16 connTimeout;
 } peripheralConnItem_t;
 
-#define SBP_PARAM_UPDATE_DELAY 1600 // Parameter update delay (unit of 0.625ms)
 #define SLAVE_LATENCY       0
 
 #define MIN_ADV_INTERVAL    100 // Advertising interval (units of 0.625ms)
 #define MAX_ADV_INTERVAL    200 // Advertising interval (units of 0.625ms)
 
-#define MIN_CONN_INTERVAL   20 // Connection interval (units of 1.25ms)
-#define MAX_CONN_INTERVAL   100 // Connection interval (units of 1.25ms)
+#define MIN_CONN_INTERVAL   12 // Connection interval (units of 1.25ms)
+#define MAX_CONN_INTERVAL   24 // Connection interval (units of 1.25ms)
 
-#define CONN_TIMEOUT        100 // Supervision timeout (units of 10ms)
+#define CONN_TIMEOUT        600 // Supervision timeout (units of 10ms)
 
 // GAP - Advertisement data (max size = 31 bytes)
 // keep short, save energy, save the planet
@@ -133,16 +133,10 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 {
 	gapEstLinkReqEvent_t *e = (gapEstLinkReqEvent_t *)pe;
 
-	// If already connected
-	if(conn_list.connHandle != GAP_CONNHANDLE_INIT) {
-		// Only allow 1 connection, so the new connection will be dropped:
-		GAPRole_TerminateLink(e->connectionHandle);
-		GAPRole_PeripheralConnParamUpdateReq(e->connectionHandle,
-					MIN_CONN_INTERVAL,
-					MAX_CONN_INTERVAL,
-					SLAVE_LATENCY,
-					CONN_TIMEOUT,
-					taskid);
+	if (e->hdr.status != SUCCESS) return;
+	if (conn_list.connHandle != GAP_CONNHANDLE_INIT) {
+		if (e->connectionHandle != conn_list.connHandle)
+			GAPRole_TerminateLink(e->connectionHandle);
 		return;
 	}
 	conn_list.connHandle = e->connectionHandle;
@@ -151,6 +145,12 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 	conn_list.connSlaveLatency = e->connLatency;
 	conn_list.connTimeout = e->connTimeout;
 	enable_advertising(FALSE);
+
+	// Only the central can grant a longer supervision timeout. Ask once
+	// on the accepted enrollment link, never on a rejected second link.
+	if (security_window() && e->connTimeout < CONN_TIMEOUT)
+		GAPRole_PeripheralConnParamUpdateReq(e->connectionHandle,
+			MIN_CONN_INTERVAL, MAX_CONN_INTERVAL, SLAVE_LATENCY, CONN_TIMEOUT, taskid);
 }
 
 static void link_onTerminated(gapRoleEvent_t *pe)
@@ -174,7 +174,7 @@ static void link_onTerminated(gapRoleEvent_t *pe)
 static void gap_onParamUpdate(uint16 connHandle, uint16 connInterval,
 				uint16 connSlaveLatency, uint16 connTimeout)
 {
-	conn_list.connHandle = connHandle;
+	if (connHandle != conn_list.connHandle) return;
 	conn_list.connInterval = connInterval;
 	conn_list.connSlaveLatency = connSlaveLatency;
 	conn_list.connTimeout = connTimeout;
@@ -319,14 +319,18 @@ static void gap_init()
 {
 	GAPRole_PeripheralInit();
 
-	uint16_t min_interval = 6;
-	uint16_t max_interval = 500;
+	uint16_t min_interval = MIN_CONN_INTERVAL;
+	uint16_t max_interval = MAX_CONN_INTERVAL;
 
 	// Set the GAP Role Parameters
 	setup_scan_rsp(badge_cfg.ble_devname, 20);
 	GAPRole_SetParameter(GAPROLE_ADVERT_DATA, sizeof(advertData), advertData);
 	GAPRole_SetParameter(GAPROLE_MIN_CONN_INTERVAL, sizeof(uint16), &min_interval);
 	GAPRole_SetParameter(GAPROLE_MAX_CONN_INTERVAL, sizeof(uint16), &max_interval);
+
+	gapPeriConnectParams_t preferred = {MIN_CONN_INTERVAL, MAX_CONN_INTERVAL,
+	                                   SLAVE_LATENCY, CONN_TIMEOUT};
+	GGS_SetParameter(GGS_PERI_CONN_PARAM_ATT, sizeof(preferred), &preferred);
 
 	// Set the GAP Characteristics
 	GGS_SetParameter(GGS_DEVICE_NAME_ATT, 20,

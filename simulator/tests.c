@@ -192,6 +192,10 @@ static void pairing_restart(void)
     check(!simulated_key && !security_authorized(), "no remote enrollment");
     bonds_disconnected(0x13);
     check(simulated_pair_mode == GAPBOND_PAIRING_MODE_NO_PAIRING, "no pairing on boot");
+    check(!security_enroll(), "start enrollment for early link loss");
+    bonds_connected(1);
+    bonds_disconnected(0x08);
+    check(!security_window() && line_is("DROP 08", 0), "early disconnect stops countdown");
     check(!security_enroll(), "open window for link loss");
     check(simulated_pair_mode == GAPBOND_PAIRING_MODE_INITIATE, "request security on local enrollment");
     bonds_connected(1);
