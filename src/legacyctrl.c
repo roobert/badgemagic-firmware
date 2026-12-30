@@ -58,29 +58,21 @@ int legacy_ble_rx(uint8_t *val, uint16_t len)
 {
 	_TRACE();
 
-	if (len != LEGACY_TRANSFER_WIDTH) {
-		char buf[32];
-		int blen = snprintf(buf, sizeof(buf), "BLE: width mismatch %d\n", len);
-		cdc_tx_poll((uint8_t *)buf, blen, 10);
+	// Never poll the USB serial port from the BLE write callback. With no
+	// serial reader attached that used to stall each acknowledgement by 10 ms.
+	if (len != LEGACY_TRANSFER_WIDTH)
 		return -1;
-	}
-
-    if (!security_authorized()) return -4;
+	if (!security_authorized())
+		return -4;
 
 	int ret = rx_add(RX_BLE, val, len);
-
-	// log transfer progress over CDC
-	char buf[48];
-	int blen = snprintf(buf, sizeof(buf), "BLE: rx %d of %d, result %d\n",
-				rx_len, rx_total, ret);
-	cdc_tx_poll((uint8_t *)buf, blen, 10);
-
 	if (ret < 0)
 		return ret;
 	if (ret > 0) {
 		data_legacy_t *d = (data_legacy_t *)rx_buf;
+		if (data_flatSave((uint8_t *)rx_buf, rx_total))
+			return -5;
 		clock_sync(d->timestamp[3], d->timestamp[4], d->timestamp[5]);
-		data_flatSave((uint8_t *)rx_buf, rx_total);
 		handle_after_rx();
 	}
 	return 0;

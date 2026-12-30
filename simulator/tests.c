@@ -1,3 +1,4 @@
+#include "ISP583.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -246,6 +247,20 @@ static void pairing_restart(void)
     check(security_authorized(), "trusted reconnection");
     check(command("02 00") == 0 && command("02 01") == 0, "trusted streaming");
     check(send(still(1)) == 0, "trusted upload");
+    // 139 chunks plus a 64-byte header occupy 100 padded BLE writes.
+    static struct message upload;
+    uint16_t columns[139 * 8];
+    for (unsigned i = 0; i < 139 * 8; ++i) columns[i] = i & 0x7ff;
+    message_start(&upload);
+    message_add(&upload, LEFT, columns, 139 * 8);
+    check((upload.len + 15) / 16 == 100, "100 packet fixture");
+    for (int i = 0; i < 100; ++i) {
+        check(!legacy_ble_rx(upload.data + 16 * i, 16), "protected packet accepted");
+        run(30);
+    }
+    uint8_t saved[1600];
+    check(!flash_read(0, saved, upload.len) && !memcmp(saved, upload.data, upload.len),
+          "protected upload saved past packet 63 and 1 KiB");
     check(!security_forget() && simulated_erases && !security_authorized(), "forget revokes link");
     check(badge_cfg.ble_security == SECURITY_PAIRED, "forget stays protected");
     bonds_disconnected(0x13);
