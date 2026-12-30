@@ -147,8 +147,8 @@ static void link_onEstablished(gapRoleEvent_t *pe)
 	enable_advertising(FALSE);
 
 	// Only the central can grant a longer supervision timeout. Ask once
-	// on the accepted enrollment link, never on a rejected second link.
-	if (security_window() && e->connTimeout < CONN_TIMEOUT)
+	// on protected connections, including when a saved bond is reused.
+	if (badge_cfg.ble_security == SECURITY_PAIRED && e->connTimeout < CONN_TIMEOUT)
 		GAPRole_PeripheralConnParamUpdateReq(e->connectionHandle,
 			MIN_CONN_INTERVAL, MAX_CONN_INTERVAL, SLAVE_LATENCY, CONN_TIMEOUT, taskid);
 }

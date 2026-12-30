@@ -2,8 +2,8 @@
 #include <assert.h>
 #include "../src/ble/peripheral.c"
 
-static int enrolling, requests, rejected;
-int security_window(void) { return enrolling; }
+static int requests, rejected;
+badge_cfg_t badge_cfg;
 void bonds_connected(uint16_t h) { assert(h == 7); }
 void bonds_disconnected(uint8_t reason) { assert(reason == 8); }
 void legacy_disconnect(void) {}
@@ -28,7 +28,7 @@ int main(void)
     e.linkCmpl.opcode = GAP_LINK_ESTABLISHED_EVENT;
     e.linkCmpl.connectionHandle = 7;
     e.linkCmpl.connTimeout = 100;
-    enrolling = 1;
+    badge_cfg.ble_security = SECURITY_PAIRED;
     gap_onStateChange(GAPROLE_CONNECTED, &e);
     assert(requests == 1 && conn_list.connHandle == 7);
     e.linkCmpl.connectionHandle = 9;
@@ -43,8 +43,16 @@ int main(void)
     gap_onParamUpdate(7, 12, 0, 600);
     assert(conn_list.connHandle == GAP_CONNHANDLE_INIT);
     e.linkCmpl.connectionHandle = 7;
-    enrolling = 0;
     gap_onStateChange(GAPROLE_CONNECTED, &e);
-    assert(requests == 1);
-    puts("Enrollment, rejected link, stale update and normal connection passed");
+    assert(requests == 2);
+    gap_onStateChange(GAPROLE_WAITING, &lost);
+    e.linkCmpl.connTimeout = 600;
+    gap_onStateChange(GAPROLE_CONNECTED, &e);
+    assert(requests == 2);
+    gap_onStateChange(GAPROLE_WAITING, &lost);
+    e.linkCmpl.connTimeout = 100;
+    badge_cfg.ble_security = SECURITY_DISABLED;
+    gap_onStateChange(GAPROLE_CONNECTED, &e);
+    assert(requests == 2);
+    puts("Protected reconnect, rejected link, stale update and open connection passed");
 }
