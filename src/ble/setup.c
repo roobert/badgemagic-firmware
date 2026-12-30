@@ -62,6 +62,9 @@ void tmos_clockInit(void)
 
 int ble_hardwareInit(void)
 {
+	// WCH uses this free-running counter via srandCB. TMOS owns the RTC.
+	SysTick_Config(SysTick_LOAD_RELOAD_Msk);
+	PFIC_DisableIRQ(SysTick_IRQn);
 	bleConfig_t cfg;
 	memset(&cfg, 0, sizeof(bleConfig_t));
 

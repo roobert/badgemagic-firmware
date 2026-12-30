@@ -149,12 +149,15 @@ MCU = $(CPU) $(FPU) $(FLOAT-ABI)
 # AS includes
 AS_INCLUDES = 
 
+# Other targets retain the bundled WCH SDK.
+BLE_LIB_DIR ?= CH5xx_ble_firmware_library/BLE
+
 # C includes
 C_INCLUDES =  \
 -ICH5xx_ble_firmware_library/StdPeriphDriver/inc \
 -ICH5xx_ble_firmware_library/RVMSIS \
 -ICH5xx_ble_firmware_library/Core \
--ICH5xx_ble_firmware_library/BLE \
+-I$(BLE_LIB_DIR) \
 
 # compile gcc flags
 ASFLAGS = $(MCU) $(AS_INCLUDES) $(OPT) -Wall -fdata-sections -ffunction-sections
@@ -225,7 +228,7 @@ endif
 # libraries
 LIBS = -lc -lm -lnosys \
 	./CH5xx_ble_firmware_library/StdPeriphDriver/libISP583.a \
-	./CH5xx_ble_firmware_library/BLE/LIBCH58xBLE.a \
+	$(BLE_LIB_DIR)/LIBCH58xBLE.a \
 
 LIBDIR = 
 LDFLAGS = $(MCU) -mno-save-restore -fmessage-length=0 -fsigned-char -ffunction-sections -fdata-sections -Wunused -Wuninitialized -T $(LDSCRIPT) -nostartfiles -Xlinker --gc-sections -Wl,-Map=$(BUILD_DIR)/$(TARGET).map --specs=nano.specs $(LIBS)
@@ -237,7 +240,8 @@ all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET
 .PHONY: b1144c
 b1144c:
 	rm -f build/b1144c/badgemagic-ch582.bin.b1144c
-	$(MAKE) -B all BUILD_DIR=build/b1144c BADGE_SC=1 KEY_COUNT=2 LED_T_PB6=1 \
+	python3 tools/wch_ble.py
+	$(MAKE) -B all BUILD_DIR=build/b1144c BLE_LIB_DIR=build/wch-2.13 BADGE_SC=1 KEY_COUNT=2 LED_T_PB6=1 \
 		KEY1_ACTIVE_LOW=0 SWAP_KEYS=0 HARDWARE_REV1=0 HARDWARE_REV3=0 SLOT=
 	@symbols=$$($(PREFIX)nm build/b1144c/$(TARGET).elf) && \
 		top=$$(echo "$$symbols" | awk '$$3 == "_eusrstack" {print $$1}') && \

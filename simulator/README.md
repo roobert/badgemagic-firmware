@@ -38,7 +38,7 @@ SIM_LOG=1 build/sim menu     # with the log that the badge prints over USB
 
 A failed test shows what was on the display.
 
-What it can not show: Bluetooth itself, USB, the LED matrix and what the chip does while it sleeps. It does check which pins could wake the badge up after OFF, and that none of them floats. `tools/badge.py check` tests the Bluetooth part on a real badge.
+The `display_timer` test steps the actual display interrupt and LED driver against simulated B1144C GPIO registers. It checks all four duty settings, column coverage, other pins and the priority configuration. The simulator cannot measure radio timing, USB traffic, actual LED current or chip sleep behavior. It does check which pins could wake the badge up after OFF, and that none of them floats. `tools/badge.py check` tests the Bluetooth part on a real badge.
 
 ## A new test
 

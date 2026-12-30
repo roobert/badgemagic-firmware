@@ -23,7 +23,13 @@
 #define NOTHING do {} while (0)
 #define ENABLE 1
 enum { CLK_SOURCE_PLL_60MHz };
-enum { TMR0_IRQn, GPIO_A_IRQn, GPIO_B_IRQn, TMR3_IRQn };
+enum { TMR0_IRQn, GPIO_A_IRQn, GPIO_B_IRQn, TMR3_IRQn, BLEB_IRQn, BLEL_IRQn };
+typedef struct { uint8_t IPRIOR[6]; } PFIC_Type;
+extern PFIC_Type sim_pfic;
+#define PFIC (&sim_pfic)
+#define PFIC_SetPriority(irq, priority) (PFIC->IPRIOR[irq] = (priority))
+#define read_csr(reg) ((reg) == 0x804 ? 3u : 0u) // startup_CH583.S
+
 extern uint32_t enabled_irqs;
 #define SetSysClock(source) NOTHING
 #define PFIC_EnableIRQ(irq) (enabled_irqs |= 1u << (irq))
@@ -32,11 +38,19 @@ extern uint32_t enabled_irqs;
 
 typedef enum { GPIO_ModeIN_Floating, GPIO_ModeIN_PU, GPIO_ModeIN_PD } GPIOModeTypeDef;
 enum { GPIO_ITMode_FallEdge, GPIO_ITMode_RiseEdge };
+// GPIO banks accessed directly by the LED driver.
+extern uint32_t sim_gpio[2][6];
+#define BA_PA ((volatile uint8_t *)sim_gpio[0])
+#define BA_PB ((volatile uint8_t *)sim_gpio[1])
+#define GPIO_DIR 0x00
+#define GPIO_OUT 0x08
+#define GPIO_PD_DRV 0x14
 #define GPIO_Pin_All (0xFFFFFFFFu)
 #define GPIO_Pin_0 (1u << 0)
 #define GPIO_Pin_1 (1u << 1)
 #define GPIO_Pin_2 (1u << 2)
 #define GPIO_Pin_3 (1u << 3)
+#define GPIO_Pin_4 (1u << 4)
 #define GPIO_Pin_5 (1u << 5)
 #define GPIO_Pin_6 (1u << 6)
 #define GPIO_Pin_7 (1u << 7)
@@ -44,11 +58,18 @@ enum { GPIO_ITMode_FallEdge, GPIO_ITMode_RiseEdge };
 #define GPIO_Pin_9 (1u << 9)
 #define GPIO_Pin_10 (1u << 10)
 #define GPIO_Pin_11 (1u << 11)
+#define GPIO_Pin_12 (1u << 12)
 #define GPIO_Pin_13 (1u << 13)
 #define GPIO_Pin_14 (1u << 14)
+#define GPIO_Pin_15 (1u << 15)
 #define GPIO_Pin_16 (1u << 16)
 #define GPIO_Pin_17 (1u << 17)
+#define GPIO_Pin_18 (1u << 18)
+#define GPIO_Pin_19 (1u << 19)
+#define GPIO_Pin_20 (1u << 20)
+#define GPIO_Pin_21 (1u << 21)
 #define GPIO_Pin_22 (1u << 22)
+#define GPIO_Pin_23 (1u << 23)
 void set_pins(int port, uint32_t pins, int pin_mode);
 uint32_t read_pins(int port);
 #define GPIOA_ModeCfg(pins, pin_mode) set_pins(0, pins, pin_mode)

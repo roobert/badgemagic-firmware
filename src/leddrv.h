@@ -9,7 +9,7 @@
 #define BRIGHTNESS_LEVELS   (4)
 
 void led_init();
-void leds_releaseall();
+void leds_releaseall(void);
 void led_write2dcol(int dcol, uint16_t col1_val, uint16_t col2_val);
 void led_write2row_raw(int row, int which_half, uint32_t val);
 

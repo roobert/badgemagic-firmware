@@ -151,6 +151,8 @@ static void apply_interrupts(void)
 /* Reset and power ------------------------------------------------------------------ */
 
 uint32_t enabled_irqs;
+PFIC_Type sim_pfic;
+uint32_t sim_gpio[2][6];
 uint8_t wakeup_sources, R8_RST_WDOG_CTRL;
 uint16_t R16_INT32K_TUNE;
 
@@ -415,13 +417,6 @@ int cdc_tx_poll(uint8_t *text, int len, uint16_t timeout)
 	if (getenv("SIM_LOG"))
 		printf("    %8.3f  %.*s", now / 1e6, len, (char *)text);
 	return 0;
-}
-
-void led_init(void) {}
-void leds_releaseall(void) {}
-void led_write2dcol(int column, uint16_t first, uint16_t second)
-{
-	(void)column, (void)first, (void)second;
 }
 
 // Exercise the real bond callbacks with synthetic WCH events.

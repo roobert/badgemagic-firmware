@@ -4,12 +4,6 @@
 
 static uint32_t g_pindrive_strong;
 
-typedef enum {
-	FLOATING,
-	LOW,
-	HIGH,
-} tristate_t;
-
 typedef struct pinbank {
 	volatile uint8_t *base;
 
@@ -30,22 +24,6 @@ static struct pinbanks {
 	pinbank_t B;
 } g_PinBanks;
 
-
-static void gpio_pin_set(const pindesc_t *desc, tristate_t state)
-{
-	switch(state) {
-	case FLOATING:
-		desc->bank->dir_val &= ~desc->pin_mask;
-		break;
-	case HIGH:
-		desc->bank->dir_val |= desc->pin_mask;
-		desc->bank->out_val |= desc->pin_mask;
-		break;
-	default:
-		desc->bank->dir_val |= desc->pin_mask;
-		desc->bank->out_val &= ~desc->pin_mask;
-	}
-}
 
 static void gpio_bank_tristate(pinbank_t *bank)
 {
@@ -77,14 +55,6 @@ static void gpio_bank_apply(pinbank_t *bank)
 	*drv = bank->drv_val;
 	*dir = bank->dir_val;
 }
-
-#define GPIO_APPLY_ALL() do { \
-	gpio_bank_tristate(&g_PinBanks.A); \
-	gpio_bank_tristate(&g_PinBanks.B); \
-	gpio_bank_apply(&g_PinBanks.A); \
-	gpio_bank_apply(&g_PinBanks.B); \
-} while (0)
-
 
 #define PINDESC(bank_, pinnr_) { \
 	&g_PinBanks.bank_ , \
@@ -140,11 +110,16 @@ void led_init()
 	}
 }
 
-void leds_releaseall() {
-	for (int i=0; i<LED_PINCOUNT; i++)
-		gpio_pin_set(led_pins + i, FLOATING);
-	g_pindrive_strong = 0x00000000;
-	GPIO_APPLY_ALL();
+void leds_releaseall(void)
+{
+	// Drop both banks at once. gpio_bank_tristate merges the current
+	// direction and drive settings for every pin outside the LED matrix.
+	g_PinBanks.A.dir_val = g_PinBanks.B.dir_val = 0;
+	g_pindrive_strong = 0;
+	gpio_bank_tristate(&g_PinBanks.A);
+	gpio_bank_tristate(&g_PinBanks.B);
+	gpio_bank_apply(&g_PinBanks.A);
+	gpio_bank_apply(&g_PinBanks.B);
 }
 
 //applies the calculated output and direction states to both banks

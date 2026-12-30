@@ -52,3 +52,5 @@ extern uint8_t *flash;
 /* Called every 20 ms of simulated time. Calling it from a test means that the main
  * loop is busy meanwhile. */
 void TMR3_IRQHandler(void);
+// Display tests advance one 250 us timer tick explicitly.
+void TMR0_IRQHandler(void);

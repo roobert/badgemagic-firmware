@@ -4,6 +4,7 @@
 
 #include "sim.h"
 #include "font3x5.h"
+#include "interrupts.h"
 #include "security.h"
 #include "ble/bonds.h"
 #include "util/crc.h"
@@ -26,6 +27,60 @@ static void select_off(void)
 	press(&key2, HOLD);
 	for (int i = 0; i < ENTRY_OFF; i++)
 		press(&key2, TAP);
+}
+
+// All pixels lit drives one source and all 22 sinks. Each of the 22
+// column pairs needs a different source. Off phases float the entire matrix.
+static void display_timer(void)
+{
+	start();
+	check(radio_can_preempt_timers(), "both radio IRQs have priority over both GPIO timers");
+	check(PFIC->IPRIOR[BLEB_IRQn] == 0 && PFIC->IPRIOR[BLEL_IRQn] == 0,
+	      "firmware leaves the radio's own priorities alone");
+
+	const uint32_t other[] = { GPIO_Pin_1 | GPIO_Pin_13, GPIO_Pin_16 | GPIO_Pin_22 };
+	for (int b = 0; b < 2; ++b) {
+		sim_gpio[b][GPIO_DIR / 4] = other[b];
+		sim_gpio[b][GPIO_OUT / 4] = other[b];
+		sim_gpio[b][GPIO_PD_DRV / 4] = other[b];
+	}
+	for (int i = 0; i < LED_COLS; ++i)
+		fb[i] = (1u << LED_ROWS) - 1;
+
+	for (int level = 0; level < BRIGHTNESS_LEVELS; ++level) {
+		badge_cfg.led_brightness = level;
+		uint32_t sources[2] = {0};
+		for (int pair = 0; pair < LED_COLS / 2; ++pair) {
+			for (int phase = 0; phase < BRIGHTNESS_LEVELS; ++phase) {
+				TMR0_IRQHandler();
+				int driven = 0, high = 0;
+				for (int b = 0; b < 2; ++b) {
+					uint32_t dir = sim_gpio[b][GPIO_DIR / 4];
+					uint32_t out = sim_gpio[b][GPIO_OUT / 4];
+					uint32_t drv = sim_gpio[b][GPIO_PD_DRV / 4];
+					check((dir & out & drv & other[b]) == other[b], "non-LED pins unchanged");
+					check(drv == dir, "strong drive only while the dense pattern is lit");
+					dir &= ~other[b];
+					driven += __builtin_popcount(dir);
+					high += __builtin_popcount(dir & out);
+					if (phase == 0) sources[b] |= dir & out;
+				}
+				check(driven == (phase <= level ? 23 : 0), "correct brightness duty");
+				check(high == (phase <= level ? 1 : 0), "one source at a time");
+			}
+		}
+		check(__builtin_popcount(sources[0]) + __builtin_popcount(sources[1]) == LED_COLS / 2,
+		      "all column pairs refreshed once per frame");
+	}
+	// Decreasing brightness after the first tick must not skip the off edge.
+	badge_cfg.led_brightness = 2;
+	TMR0_IRQHandler();
+	TMR0_IRQHandler();
+	badge_cfg.led_brightness = 0;
+	TMR0_IRQHandler();
+	TMR0_IRQHandler();
+	for (int b = 0; b < 2; ++b)
+		check(sim_gpio[b][GPIO_DIR / 4] == other[b], "latched duty finishes the current pair");
 }
 
 /* Menu ----------------------------------------------------------------------------- */
@@ -1078,6 +1133,7 @@ static void without_key1(void)
 }
 
 const struct test tests[] = {
+	{ "display_timer", display_timer },
 	{ "menu", menu },
 	{ "pairing", pairing },
 	{ "clock", clock_mode },

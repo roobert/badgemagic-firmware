@@ -3,6 +3,7 @@
 #include "CH58xBLE_LIB.h"
 
 #include "leddrv.h"
+#include "interrupts.h"
 #include "button.h"
 #include "bmlist.h"
 #include "resource.h"
@@ -154,8 +155,6 @@ volatile uint16_t fb[LED_COLS] = {0};
 volatile int mode, is_play_sequentially = 1;
 static int clock_active = 0;
 
-__HIGH_CODE
-
 static void mode_setup_normal();
 static void enter_animation_mode();
 static void menu_idle_start();
@@ -170,7 +169,6 @@ void return_to_menu();
 static void enter_games_submenu(void);
 static void enter_bluetooth_menu(void);
 
-__HIGH_CODE
 static void bm_transition()
 {
 	if (is_play_sequentially) {
@@ -1189,6 +1187,7 @@ void handle_after_rx()
 {
     if (common_taskid == INVALID_TASK_ID)
         return; // still booting, the message is loaded from flash anyway
+    bt_stop();
     is_play_sequentially = 1; // show all parts of the new message
     if (badge_cfg.reset_rx) {
         SYS_ResetExecute();
@@ -1222,6 +1221,7 @@ int main()
 
 	cfg_init(); // disp_charging() needs ble_always_on
 	btn_key1_set(badge_cfg.key1_pin, badge_cfg.key1_high);
+	badge_timer_priorities();
 	btn_init();
 	if (offlog_is_off())
 		wait_for_switch_on();
@@ -1297,21 +1297,24 @@ __INTERRUPT
 __HIGH_CODE
 void TMR0_IRQHandler(void)
 {
-	static int i;
-	int state;
+	static unsigned tick, off_phase;
+	if (!TMR0_GetITFlag(TMR0_3_IT_CYC_END))
+		return;
 
-	if (TMR0_GetITFlag(TMR0_3_IT_CYC_END)) {
-		i++;
-		state = i&3;
-
-		if (state == 0) {
-			if ((i >> 1) >= LED_COLS)
-				i = 0;
-			led_write2dcol(i >> 2, fb[i >> 1], fb[(i >> 1) + 1]);
-		}
-		else if (state > (badge_cfg.led_brightness&3))
-			leds_releaseall();
-
-		TMR0_ClearITFlag(TMR0_3_IT_CYC_END);
+	// A radio interrupt may take us past another tick. Acknowledge this
+	// one first so we don't clear the next tick when we resume.
+	TMR0_ClearITFlag(TMR0_3_IT_CYC_END);
+	unsigned phase = tick % BRIGHTNESS_LEVELS;
+	if (phase == 0) {
+		unsigned pair = tick / BRIGHTNESS_LEVELS;
+		// Latch the duty for this pair. At full brightness there is no
+		// off phase. Otherwise release once and leave the pins floating.
+		off_phase = 1 + (badge_cfg.led_brightness & (BRIGHTNESS_LEVELS - 1));
+		led_write2dcol(pair, fb[2 * pair], fb[2 * pair + 1]);
+	} else if (phase == off_phase) {
+		leds_releaseall();
 	}
+
+	if (++tick == LED_COLS / 2 * BRIGHTNESS_LEVELS)
+		tick = 0;
 }

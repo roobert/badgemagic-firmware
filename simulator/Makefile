@@ -8,7 +8,7 @@ BUILD = build
 SEED ?= 1
 ROUNDS ?= 5000
 
-FIRMWARE = main animation bmlist button config data flappy font font3x5 game \
+FIRMWARE = main leddrv animation bmlist button config data flappy font font3x5 game \
 	legacyctrl security ble/bonds ble/provider ngctrl offlog pong power resource util xbm util/crc
 SIMULATOR = hardware sim tests random live
 
@@ -17,8 +17,9 @@ ifeq ($(shell uname -s),Darwin)
 # macOS ucontext declarations and Clang's stricter callback diagnostics.
 CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-error=incompatible-function-pointer-types
 endif
-INCLUDES = -Istub -I. -I$(SRC) -I../CH5xx_ble_firmware_library/BLE
-VERSIONS = -DBADGE_SC -DSC_TEST -DHW_KEY_COUNT=2 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
+BLE_LIB_DIR ?= ../CH5xx_ble_firmware_library/BLE
+INCLUDES = -Istub -I. -I$(SRC) -I$(BLE_LIB_DIR)
+VERSIONS = -DBADGE_SC -DSC_TEST -DHW_KEY_COUNT=2 -DLED_T_PB6=1 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
 HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h $(SRC)/ble/*.h)
 
 FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
