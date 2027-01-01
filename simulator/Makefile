@@ -7,12 +7,17 @@ SRC = ../src
 BUILD = build
 SEED ?= 1
 ROUNDS ?= 5000
+B1144C = 1
+include ../features.mk
 
-FIRMWARE = main leddrv animation bmlist button config data flappy font font3x5 game \
-	legacyctrl security ble/bonds ble/provider ngctrl offlog pong power resource util xbm util/crc
+FIRMWARE = main leddrv animation bmlist button config data font font3x5 \
+	legacyctrl security ble/bonds ble/provider ngctrl offlog power resource util xbm util/crc
+ifeq ($(GAMES),1)
+FIRMWARE += game flappy pong
+endif
 SIMULATOR = hardware sim tests random live
 
-CFLAGS = -std=gnu17 -g -O1
+CFLAGS = -std=gnu17 -g -O1 $(FEATURE_FLAGS)
 ifeq ($(shell uname -s),Darwin)
 # macOS ucontext declarations and Clang's stricter callback diagnostics.
 CFLAGS += -D_XOPEN_SOURCE=700 -D_DARWIN_C_SOURCE -Wno-error=incompatible-function-pointer-types
@@ -20,10 +25,11 @@ endif
 BLE_LIB_DIR ?= ../CH5xx_ble_firmware_library/BLE
 INCLUDES = -Istub -I. -I$(SRC) -I$(BLE_LIB_DIR)
 VERSIONS = -DBADGE_SC -DSC_TEST -DHW_KEY_COUNT=2 -DLED_T_PB6=1 -DVERSION='"simulator"' -DVERSION_ABBR='"sim"'
-HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h $(SRC)/ble/*.h)
+OBJDIR = $(BUILD)/obj-$(SPLASH)$(CLOCK)$(GAMES)
+HEADERS = $(wildcard *.h stub/*.h $(SRC)/*.h $(SRC)/ble/*.h) ../features.mk
 
-FIRMWARE_OBJECTS = $(FIRMWARE:%=$(BUILD)/firmware/%.o)
-OBJECTS = $(FIRMWARE_OBJECTS) $(BUILD)/sc.o $(SIMULATOR:%=$(BUILD)/%.o)
+FIRMWARE_OBJECTS = $(FIRMWARE:%=$(OBJDIR)/firmware/%.o)
+OBJECTS = $(FIRMWARE_OBJECTS) $(BUILD)/sc.o $(SIMULATOR:%=$(OBJDIR)/%.o)
 PROGRAMS = $(BUILD)/sim $(BUILD)/sim-guard
 
 LINK_GC = -Wl,--gc-sections
@@ -49,18 +55,20 @@ random: $(PROGRAMS)
 	$(BUILD)/sim random $(ROUNDS) $(SEED)
 	$(BUILD)/sim-guard random $(ROUNDS) $(SEED)
 
+# Keep the public executable paths stable when switching between cached configurations.
+.PHONY: $(PROGRAMS)
 # The heap of the badge, and one that finds mistakes
-$(BUILD)/sim: $(OBJECTS) $(BUILD)/heap_badge.o
+$(BUILD)/sim: $(OBJECTS) $(OBJDIR)/heap_badge.o
 	$(CC) -o $@ $^
-$(BUILD)/sim-guard: $(OBJECTS) $(BUILD)/heap_guard.o
+$(BUILD)/sim-guard: $(OBJECTS) $(OBJDIR)/heap_guard.o
 	$(CC) -o $@ $^
 
 # The firmware is written for a 32 bit chip, its warnings on a PC say nothing
-$(BUILD)/firmware/%.o: $(SRC)/%.c $(HEADERS) Makefile
+$(OBJDIR)/firmware/%.o: $(SRC)/%.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -w -fpermissive $(INCLUDES) $(VERSIONS) -include stub/firmware.h -c -o $@ $<
 
-$(BUILD)/%.o: %.c $(HEADERS) Makefile
+$(OBJDIR)/%.o: %.c $(HEADERS) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) -Wall -fpermissive $(INCLUDES) $(VERSIONS) -c -o $@ $<
 

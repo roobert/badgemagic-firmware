@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include "../usb/usb.h"
 #include "../legacyctrl.h"
+#include "../ngctrl.h"
 
 #define ADV_UUID    (0xFEE0)
 
@@ -159,6 +160,7 @@ static void link_onTerminated(gapRoleEvent_t *pe)
 	if (event->connectionHandle != conn_list.connHandle)
         return;
     legacy_disconnect();
+    stream_stop();
     bonds_disconnected(event->reason);
     enable_advertising(TRUE);
 

@@ -11,7 +11,16 @@
 #include <stddef.h>
 
 /* Entries of the menu */
-enum { ENTRY_ANIMATION, ENTRY_BLUETOOTH, ENTRY_CLOCK, ENTRY_GAMES, ENTRY_OFF };
+enum {
+	ENTRY_ANIMATION, ENTRY_BLUETOOTH,
+#if BADGE_CLOCK
+	ENTRY_CLOCK,
+#endif
+#if BADGE_GAMES
+	ENTRY_GAMES,
+#endif
+	ENTRY_OFF
+};
 
 /* Boots with picture 1 on the display */
 static void start_with_message(void)
@@ -135,6 +144,7 @@ static void pairing(void)
 	check(shows(2), "and displayed");
 }
 
+#if BADGE_CLOCK
 static void clock_mode(void)
 {
 	struct message *m = still(1);
@@ -156,7 +166,9 @@ static void clock_mode(void)
 	run(11000);
 	check(mode == NORMAL && shows(1), "the message is back");
 }
+#endif
 
+#if BADGE_GAMES
 static void games(void)
 {
 	bool steady = true;
@@ -184,6 +196,7 @@ static void games(void)
 		check(mode == NORMAL && shows(2), "the message is back when the game is over");
 	}
 }
+#endif
 
 static int line_is(const char *text, int row)
 {
@@ -192,6 +205,31 @@ static int line_is(const char *text, int row)
         if (((fb[x] >> row) & 31u) != expected) return 0;
     }
     return 1;
+}
+
+static void menu_options(void)
+{
+	start_with_message();
+	press(&key2, HOLD);
+	check(line_is(">PLAY", 0) && line_is(" BLUETOOTH", 6), "Play and Bluetooth first");
+	press(&key2, TAP);
+	check(line_is(">BLUETOOTH", 6), "Bluetooth selected");
+#if BADGE_CLOCK
+	press(&key2, TAP);
+	check(line_is(">CLOCK", 0), "clock and stopwatch enabled");
+#endif
+#if BADGE_GAMES
+	press(&key2, TAP);
+	check(line_is(">GAMES", (ENTRY_GAMES % 2) * 6), "games enabled");
+#endif
+	press(&key2, TAP);
+	check(line_is(">POWER OFF", (ENTRY_OFF % 2) * 6), "power off follows the enabled entries");
+	if (ENTRY_OFF % 2 == 0)
+		check(line_is("", 6), "unused row is blank");
+	press(&key2, TAP);
+	check(line_is(">PLAY", 0), "wrap to Play");
+	press(&key1, TAP);
+	check(line_is(">POWER OFF", (ENTRY_OFF % 2) * 6), "wrap back to Power Off");
 }
 
 static void pairing_setup(void)
@@ -683,6 +721,22 @@ static void old_flash(void)
 	next_start(key1_held);
 }
 
+static void boot_splash(void)
+{
+	struct message *message = still(1);
+	memcpy(flash, message->data, message->len);
+	run(800); // after the battery display, during the optional splash
+#if BADGE_SPLASH
+	check(mode != NORMAL && pixels() > 0, "the startup animation is visible");
+#else
+	check(mode == NORMAL, "Play starts without waiting for a splash");
+#endif
+	run(350);
+	check(shows(1) == !BADGE_SPLASH, "only the splash delays saved playback");
+	run(3000);
+	check(mode == NORMAL && shows(1), "boot finishes on the saved picture");
+}
+
 static void start_on_charger(void)
 {
 	memcpy(flash, still(1)->data, still(1)->len);
@@ -773,7 +827,7 @@ static void two_parts(void)
 static void key_while_starting(void)
 {
 	memcpy(flash, two_pictures()->data, two_pictures()->len);
-	run(1200);
+	run(200); // battery display, before Play even with the splash disabled
 	press(&key2, TAP);
 	run(4000);
 	press(&key2, HOLD);
@@ -850,26 +904,127 @@ static void oversized(void)
 	check(shows(2), "a normal message works afterwards");
 }
 
+static void stream_picture(int number)
+{
+	uint16_t columns[LED_COLS];
+	uint8_t packet[1 + sizeof(columns)] = { 0x03 };
+	picture(number, columns);
+	memcpy(packet + 1, columns, sizeof(columns));
+	seen.answer = -1;
+	ng_parse(packet, sizeof(packet));
+	check(seen.answer == 0, "full live frame acknowledged");
+}
+
 static void streaming(void)
 {
-	char frame[200] = "03";
-	bool steady = true;
-
 	start_with_message();
-	press(&key2, HOLD);
+	check(command("02") == 0xff && command("02 02") == 0xff, "invalid stream commands rejected");
+	check(command("03 01 00") == 0xff, "no frames before start");
 	check(command("02 00") == 0, "streaming on");
-	for (int x = 0; x < LED_COLS; x++)
-		strcat(frame, "5505");
-	check(command(frame) == 0, "frame accepted");
-	for (int i = 0; i < 30; i++) {
-		run(500);
-		steady &= (fb[7] & 0x7FF) == 0x555;
+	stream_picture(2);
+	run(15000);
+	check(mode == NORMAL && shows(2), "a static stream overrides the saved picture without a heartbeat");
+
+	press(&key1, TAP);
+	check(mode == MENU && line_is(">PLAY LIVE", 0), "tapping KEY1 opens the menu at Play");
+	stream_picture(3);
+	stream_picture(4);
+	check(line_is(">PLAY LIVE", 0) && line_is(" BLUETOOTH", 6), "live frames leave both rows intact");
+	press(&key2, HOLD);
+	check(mode == NORMAL && shows(4), "Play immediately shows only the newest frame");
+
+	press(&key2, TAP);
+	check(mode == MENU && line_is(">PLAY LIVE", 0), "tapping KEY2 opens the menu too");
+	press(&key2, TAP);
+	check(line_is(">BLUETOOTH", 6), "menu navigation still works");
+	for (int i = 0; i < 9; i++) {
+		stream_picture(5 + i);
+		run(1000);
 	}
-	check(steady, "it stays for 15 s, the menu does not get in the way");
+	check(mode == MENU && line_is(">BLUETOOTH", 6), "the stream leaves the cursor alone");
+	run(1500);
+	check(mode == NORMAL && shows(13), "only key presses reset the menu timeout");
+
+	press(&key1, HOLD);
+	check(mode == MENU, "holding KEY1 opens the menu");
+	press(&key1, HOLD);
+	check(mode == NORMAL && shows(13), "an unchanged frame is restored without another packet");
+	check(send(still(7)) == 0, "new saved picture accepted while streaming");
+	run(1000);
+	check(shows(13), "saving a message does not replace the live frame");
 	check(command("02 01") == 0, "streaming off");
 	run(1000);
-	check(shows(1), "the message is back");
+	check(shows(7), "the latest saved picture is back");
+	press(&key2, TAP);
+	check(mode == NORMAL, "saved animation controls restored");
 }
+
+static void stream_first_key(void)
+{
+	run(4000); // fresh badge, before KEY1 has been learned
+	check(command("02 00") == 0, "start before first KEY1 press");
+	stream_picture(2);
+	run(100);
+	press(&key1, 300);
+	check(btn_key1_known() && mode == MENU && line_is(">PLAY LIVE", 0),
+	      "the first KEY1 press learns the key and opens the menu");
+}
+
+static void stream_menu(void)
+{
+	start_with_message();
+	press(&key2, HOLD);
+	check(command("02 00") == 0, "start while the menu is open");
+	stream_picture(2);
+	run(100);
+	check(mode == MENU && line_is(">PLAY LIVE", 0), "a new stream updates the Play label in place");
+	check(command("02 01") == 0, "stop in menu");
+	run(100);
+	check(mode == MENU && line_is(">PLAY", 0), "stopping leaves the menu open");
+	press(&key2, HOLD);
+	run(1000);
+	check(mode == NORMAL && shows(1), "Play falls back to saved content after a stop");
+
+	check(command("02 00") == 0, "stream again");
+	stream_picture(3);
+	run(100);
+	press(&key2, HOLD);
+	check(mode == MENU && line_is(">PLAY LIVE", 0), "holding KEY2 still opens the menu");
+	stream_stop(); // link lost
+	run(100);
+	check(mode == MENU && line_is(">PLAY", 0), "link loss removes LIVE without closing the menu");
+	check(command("03 ff 07") == 0xff, "late frames are rejected");
+	check(command("02 00") == 0 && command("03 01 00") == 0, "reconnect with a partial first frame");
+	run(100);
+	check(mode == MENU && line_is(">PLAY LIVE", 0), "reconnect leaves the menu open");
+	press(&key1, HOLD);
+	check(mode == NORMAL && pixels() == 1 && fb[0] == 1, "no pixels left from the previous session");
+	stream_stop();
+	run(1000);
+	check(mode == NORMAL && shows(1), "link loss in Play restores the saved picture");
+}
+
+#if BADGE_CLOCK
+static void stream_clock(void)
+{
+	start_with_message();
+	check(command("02 00") == 0, "streaming on");
+	stream_picture(2);
+	run(100);
+	open_entry(ENTRY_CLOCK);
+	stream_picture(3);
+	check(line_is(">TIME", 0), "frames leave submenus alone");
+	press(&key2, HOLD);
+	run(1100);
+	uint16_t clock[LED_COLS];
+	memcpy(clock, (const void *)fb, sizeof(clock));
+	stream_picture(4);
+	check(!memcmp(clock, (const void *)fb, sizeof(clock)), "frames leave the clock alone");
+	press(&key2, HOLD);
+	run(11000);
+	check(mode == NORMAL && shows(4), "returning from the clock restores live playback");
+}
+#endif
 
 /* Settings --------------------------------------------------------------------------- */
 
@@ -904,7 +1059,7 @@ static void quick_taps(void)
 	}
 	run(200);
 	press(&key2, HOLD);
-	check(seen.power_off, "four quick taps lead to OFF");
+	check(seen.power_off, "quick taps lead to OFF");
 }
 
 static void bouncing_key(void)
@@ -1135,9 +1290,15 @@ static void without_key1(void)
 const struct test tests[] = {
 	{ "display_timer", display_timer },
 	{ "menu", menu },
+	{ "menu_options", menu_options },
+	{ "boot_splash", boot_splash },
 	{ "pairing", pairing },
+#if BADGE_CLOCK
 	{ "clock", clock_mode },
+#endif
+#if BADGE_GAMES
 	{ "games", games },
+#endif
     { "secure_pairing", pairing_setup, pairing_restart },
     { "provider", provider_setup },
     { "storage", storage_bounds },
@@ -1164,6 +1325,11 @@ const struct test tests[] = {
 	{ "blank_messages", blank_messages },
 	{ "oversized", oversized },
 	{ "streaming", streaming },
+	{ "stream_first_key", stream_first_key },
+	{ "stream_menu", stream_menu },
+#if BADGE_CLOCK
+	{ "stream_clock", stream_clock },
+#endif
 	{ "settings", settings, settings_after_restart },
 	{ "quick_taps", quick_taps },
 	{ "bouncing_key", bouncing_key },

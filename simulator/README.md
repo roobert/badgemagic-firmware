@@ -40,6 +40,10 @@ A failed test shows what was on the display.
 
 The `display_timer` test steps the actual display interrupt and LED driver against simulated B1144C GPIO registers. It checks all four duty settings, column coverage, other pins and the priority configuration. The simulator cannot measure radio timing, USB traffic, actual LED current or chip sleep behavior. It does check which pins could wake the badge up after OFF, and that none of them floats. `tools/badge.py check` tests the Bluetooth part on a real badge.
 
+## Build options
+
+The simulator uses the [B1144C defaults](../B1144C.md#build-options). Run `make test SPLASH=1 CLOCK=1 GAMES=1` to exercise the optional features. Run `make test` to return to the minimal build. The `boot_splash` and `menu_options` tests check startup timing, the available entries and navigation in both directions.
+
 ## A new test
 
 Write a function in `tests.c` and add it to the list at the end of the file. Every test starts with an empty flash in a process of its own.

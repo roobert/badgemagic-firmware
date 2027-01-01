@@ -113,8 +113,10 @@ static void random_message(void)
 		check(stored(&m), "the message arrives as it was sent");
 		count.compared++;
 	}
-	if (rand() % 2)
-		legacy_disconnect(); // disconnected
+	if (rand() % 2) {
+		legacy_disconnect();
+		stream_stop();
+	}
 }
 
 static void random_keys(void)
@@ -162,6 +164,8 @@ void random_test(int rounds, int seed)
 	}
 
 	badge_cfg.ble_security = 0;
+	// The last random command may have left a live frame overriding Play.
+	check(command("02 01") == 0, "end any active stream before checking saved playback");
 	check(send(still(1)) == 0, "a message is accepted after all this");
 	run(1500);
 	check(mode == NORMAL && shows(1), "and displayed");

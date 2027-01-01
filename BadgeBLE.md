@@ -134,9 +134,13 @@ Function/Command code: `0x02`.
 
 Parameters:
 
-- Enter streaming mode `0x00`. This command stops all animations, clears the
-  screen, and switches the device to streaming mode.
-- Leave streaming mode `0x01`. This command resumes all normal operations.
+- Start streaming `0x00`. Play switches to a blank live frame until the first bitmap arrives.
+- Stop streaming `0x01`. Play returns to the saved animation. Losing the Bluetooth connection also ends the stream.
+
+On the B1144C, tapping either key during live playback opens the menu.
+The badge keeps accepting frames while other screens are open. Selecting
+PLAY LIVE or letting the menu time out shows the most recent frame immediately.
+The sender can omit identical frames. No heartbeat is required.
 
 Returns:
 
@@ -149,10 +153,9 @@ Function/Command code: `0x03`.
 
 Parameters:
 
-- Array of bitmap in word (16-bit). Each word represents a column. The
-  least-significant bit of each word represents the top pixel of each column.
-  The length of the word array must be less than the number of columns on the
-  screen; otherwise, any overflow pixels will be ignored.
+- A full frame contains 44 little-endian 16-bit columns (88 bytes). Bit 0
+  is the top pixel. Short writes update the start of the current frame.
+  The badge ignores bytes beyond the last column.
 
 Returns:
 

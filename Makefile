@@ -38,6 +38,7 @@ endif
 # key count variant
 #######################################
 KEY_COUNT ?= 4
+include features.mk
 
 #######################################
 # paths
@@ -103,10 +104,11 @@ src/font3x5.c \
 src/power.c \
 src/offlog.c \
 src/util.c \
-src/game.c \
-$(OTA_SOURCES) \
-src/flappy.c \
-src/pong.c \
+$(OTA_SOURCES)
+
+ifeq ($(GAMES),1)
+C_SOURCES += src/game.c src/flappy.c src/pong.c
+endif
 
 # Aux buttons (KEY3/KEY4) only exist on 4-key hardware
 ifeq ($(KEY_COUNT), 4)
@@ -188,7 +190,7 @@ ifeq ($(SWAP_KEYS), 1)
 CFLAGS += -DSWAP_KEYS=1
 endif
 
-CFLAGS += -DHW_KEY_COUNT=$(KEY_COUNT)
+CFLAGS += -DHW_KEY_COUNT=$(KEY_COUNT) $(FEATURE_FLAGS)
 
 CFLAGS += -DVERSION='"$(VERSION)"' -DVERSION_ABBR='"$(VERSION_ABBR)"'
 CFLAGS += -DCLK_OSC32K=2
@@ -241,7 +243,7 @@ all: $(BUILD_DIR)/$(TARGET).elf $(BUILD_DIR)/$(TARGET).hex $(BUILD_DIR)/$(TARGET
 b1144c:
 	rm -f build/b1144c/badgemagic-ch582.bin.b1144c
 	python3 tools/wch_ble.py
-	$(MAKE) -B all BUILD_DIR=build/b1144c BLE_LIB_DIR=build/wch-2.13 BADGE_SC=1 KEY_COUNT=2 LED_T_PB6=1 \
+	$(MAKE) -B all B1144C=1 BUILD_DIR=build/b1144c BLE_LIB_DIR=build/wch-2.13 BADGE_SC=1 KEY_COUNT=2 LED_T_PB6=1 \
 		KEY1_ACTIVE_LOW=0 SWAP_KEYS=0 HARDWARE_REV1=0 HARDWARE_REV3=0 SLOT=
 	@symbols=$$($(PREFIX)nm build/b1144c/$(TARGET).elf) && \
 		top=$$(echo "$$symbols" | awk '$$3 == "_eusrstack" {print $$1}') && \

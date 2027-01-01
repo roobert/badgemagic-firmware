@@ -2,11 +2,12 @@
 #include <assert.h>
 #include "../src/ble/peripheral.c"
 
-static int requests, rejected;
+static int requests, rejected, stream_stops;
 badge_cfg_t badge_cfg;
 void bonds_connected(uint16_t h) { assert(h == 7); }
 void bonds_disconnected(uint8_t reason) { assert(reason == 8); }
 void legacy_disconnect(void) {}
+void stream_stop(void) { ++stream_stops; }
 bStatus_t GAPRole_SetParameter(uint16_t param, uint16_t len, void *value) { return SUCCESS; }
 bStatus_t GAPRole_TerminateLink(uint16_t h)
 {
@@ -37,9 +38,13 @@ int main(void)
     assert(rejected == 1 && requests == 1 && conn_list.connHandle == 7);
     gapRoleEvent_t lost = {0};
     lost.linkTerminate.opcode = GAP_LINK_TERMINATED_EVENT;
-    lost.linkTerminate.connectionHandle = 7;
     lost.linkTerminate.reason = 8;
+    lost.linkTerminate.connectionHandle = 9;
     gap_onStateChange(GAPROLE_WAITING, &lost);
+    assert(stream_stops == 0 && conn_list.connHandle == 7);
+    lost.linkTerminate.connectionHandle = 7;
+    gap_onStateChange(GAPROLE_WAITING, &lost);
+    assert(stream_stops == 1);
     gap_onParamUpdate(7, 12, 0, 600);
     assert(conn_list.connHandle == GAP_CONNHANDLE_INIT);
     e.linkCmpl.connectionHandle = 7;

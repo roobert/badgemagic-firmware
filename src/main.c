@@ -13,9 +13,11 @@
 #if HW_KEY_COUNT == 4
 #include "auxbtn.h"
 #endif
+#if BADGE_GAMES
 #include "game.h"
 #include "flappy.h"
 #include "pong.h"
+#endif
 
 #include "power.h"
 #include "offlog.h"
@@ -32,6 +34,7 @@
 
 #include "usb/usb.h"
 #include "legacyctrl.h"
+#include "ngctrl.h"
 #include "security.h"
 
 #ifdef OTA_ENABLED
@@ -113,11 +116,7 @@ enum MODES {
 };
 
 static int menu_cursor=0;
-enum { MENU_IDX_ANIMATION, MENU_IDX_BLE, MENU_IDX_CLOCK, MENU_IDX_GAMES, MENU_IDX_OFF, MENU_ITEMS_COUNT };
-static const char *menu_labels[MENU_ITEMS_COUNT] = {
-    "PLAY", "BLUETOOTH", "CLOCK", "GAMES", "POWER OFF"
-};
-
+static bool main_menu_visible; // MENU also covers the clock and other submenus
 #define ANI_BASE_SPEED_T      (200000) // uS
 #define ANI_MARQUE_SPEED_T    (100000) // uS
 #define ANI_FLASH_SPEED_T     (500000) // uS
@@ -131,7 +130,7 @@ static const char *menu_labels[MENU_ITEMS_COUNT] = {
 #define ANI_MARQUE          (1 << 1)
 #define ANI_FLASH           (1 << 2)
 #define SCAN_BOOTLD_BTN     (1 << 3)
-#define BLE_NEXT_STEP       (1 << 4)
+#define STREAM_CHANGED      (1 << 4)
 #define CLOCK_TICK          (1 << 5)
 #define STOPWATCH_TICK  	(1 << 6)
 #define BLE_OFF_DONE 		(1 << 7)
@@ -141,6 +140,7 @@ static int bt_menu, showing_code;
 static void bt_refresh(void);
 static void bt_stop(void);
 
+#if BADGE_CLOCK
 typedef enum {
     SW_STOPPED,
     SW_RUNNING,
@@ -148,25 +148,34 @@ typedef enum {
 
 static sw_state_t sw_state = SW_STOPPED;
 static uint32_t sw_centiseconds = 0;
+#endif
 
 static tmosTaskID common_taskid = INVALID_TASK_ID ;
 
 volatile uint16_t fb[LED_COLS] = {0};
 volatile int mode, is_play_sequentially = 1;
-static int clock_active = 0;
 
-static void mode_setup_normal();
-static void enter_animation_mode();
+// A stream belongs to the connection. Only Play displays its latest frame.
+static bool streaming_enabled;
+static uint16_t stream_frame[LED_COLS];
+
+static void enter_play(void);
 static void menu_idle_start();
 static void menu_idle_stop();
-static void disp_clock();
+static void draw_menu(void);
 static void disp_menu();
 static void menu_up();
 static void menu_down();
-static void enter_clock_submenu();
-static void disp_stopwatch();
+#if BADGE_CLOCK
+static void disp_clock(void);
+static void disp_stopwatch(void);
+static void enter_clock_submenu(void);
+#endif
 void return_to_menu();
+static void reload_bmlist(void);
+#if BADGE_GAMES
 static void enter_games_submenu(void);
+#endif
 static void enter_bluetooth_menu(void);
 
 static void bm_transition()
@@ -182,12 +191,6 @@ static void bm_transition()
 	if (bmlist_current() == bmlist_head()) {
 		is_play_sequentially = 1;
 		return;
-	}
-}
-void play_splash(xbm_t *xbm, int col, int row, int spT)
-{
-	while (ani_xbm_scrollup_pad(xbm, 11, 11, 11, fb, 0, 0) != 0) {
-		DelayMs(spT);
 	}
 }
 
@@ -236,6 +239,19 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 			tmos_msg_deallocate(pMsg);
 		}
 		return (events ^ SYS_EVENT_MSG);
+	}
+
+	// A timer can already be queued when Play switches sources or closes.
+	if (mode != NORMAL || streaming_enabled)
+		events &= ~(ANI_NEXT_STEP | ANI_MARQUE | ANI_FLASH);
+
+	if (events & STREAM_CHANGED) {
+		// Do any flash reads here, outside the Bluetooth callback.
+		if (mode == NORMAL)
+			enter_play();
+		else if (main_menu_visible)
+			draw_menu(); // don't restart the idle timer
+		return events ^ STREAM_CHANGED;
 	}
 
 	if(events & ANI_NEXT_STEP) {
@@ -318,12 +334,7 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 		return events ^ ANI_FLASH;
 	}
 
-	if (events & BLE_NEXT_STEP) {
-		ani_xbm_next_frame(&bluetooth, fb, 10, 0);
-
-		return events ^ BLE_NEXT_STEP;
-	}
-
+#if BADGE_CLOCK
 	if (events & CLOCK_TICK) {
 		disp_clock();
 		return events ^ CLOCK_TICK;
@@ -334,6 +345,7 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
 		disp_stopwatch();
 		return events ^ STOPWATCH_TICK;
 	}
+#endif
 
 	if (events & BT_REFRESH) {
         if (bt_menu) bt_refresh();
@@ -341,13 +353,15 @@ static uint16_t common_tasks(tmosTaskID task_id, uint16_t events)
     }
 
     if (events & MENU_IDLE) {
-		enter_animation_mode();
+		enter_play();
 		return events ^ MENU_IDLE;
 	}
 
 	if (events & BLE_OFF_DONE) {
 		if (badge_cfg.ble_always_on) {
-			enter_animation_mode();
+			if (streaming_enabled)
+				reload_bmlist(); // refresh the saved pictures behind the live frame
+			enter_play();
 		} else {
 			ble_disable_advertise();
 			return_to_menu();
@@ -400,21 +414,22 @@ static void menu_idle_start()
 		tmos_start_task(common_taskid, MENU_IDLE, MENU_IDLE_T / 625);
 }
 
-static void games_stop()
+static void clock_stop(void)
 {
+#if BADGE_CLOCK
+    tmos_stop_task(common_taskid, CLOCK_TICK);
+    tmos_stop_task(common_taskid, STOPWATCH_TICK);
+    sw_state = SW_STOPPED;
+#endif
+}
+
+static void games_stop(void)
+{
+#if BADGE_GAMES
 	game_stop();
 	flappy_stop();
 	pong_stop();
-}
-
-static void start_ble_animation()
-{
-	tmos_stop_task(common_taskid, ANI_NEXT_STEP);
-	tmos_stop_task(common_taskid, ANI_MARQUE);
-	tmos_stop_task(common_taskid, ANI_FLASH);
-	memset(fb, 0, sizeof(fb));
-
-	tmos_start_reload_task(common_taskid, BLE_NEXT_STEP, 500000 / 625);
+#endif
 }
 
 static void start_normal_animation()
@@ -422,16 +437,6 @@ static void start_normal_animation()
 	tmos_start_reload_task(common_taskid, ANI_MARQUE, ANI_MARQUE_SPEED_T / 625);
 	tmos_start_reload_task(common_taskid, ANI_FLASH, ANI_FLASH_SPEED_T / 625);
 	tmos_start_task(common_taskid, ANI_NEXT_STEP, 500000 / 625);
-	tmos_stop_task(common_taskid, BLE_NEXT_STEP);
-}
-
-static void resume_from_streaming()
-{
-	if (badge_cfg.ble_always_on) {
-		enter_animation_mode();
-	} else {
-		start_ble_animation();
-	}
 }
 
 static void stop_all_animation()
@@ -439,34 +444,39 @@ static void stop_all_animation()
 	tmos_stop_task(common_taskid, ANI_NEXT_STEP);
 	tmos_stop_task(common_taskid, ANI_MARQUE);
 	tmos_stop_task(common_taskid, ANI_FLASH);
-	tmos_stop_task(common_taskid, BLE_NEXT_STEP);
 	memset(fb, 0, sizeof(fb));
 }
 
-int streaming_enabled;
+void stream_stop(void)
+{
+	if (!streaming_enabled)
+		return;
+	streaming_enabled = false;
+	tmos_set_event(common_taskid, STREAM_CHANGED);
+}
 
 uint8_t streaming_setting(uint8_t *params, uint16_t len)
 {
-	if (params[0] == 0x00) { // enter streaming mode
-		menu_idle_stop();
-        bt_stop();
-		games_stop();
-		stop_all_animation();
-		streaming_enabled = 1;
-	} else if (params[0] == 0x01) { // return to normal mode
-		resume_from_streaming();
-		streaming_enabled = 0;
+	if (len != 1 || params[0] > 1)
+		return 0xff;
+	if (params[0] == 0x00) {
+		memset(stream_frame, 0, sizeof(stream_frame));
+		streaming_enabled = true;
+		tmos_set_event(common_taskid, STREAM_CHANGED);
+	} else {
+		stream_stop();
 	}
 	return 0;
 }
 
 uint8_t stream_bitmap(uint8_t *params, uint16_t len)
 {
-	if (! streaming_enabled) {
-		return -1;
-	}
+	if (!streaming_enabled || !len)
+		return 0xff;
 
-	tmos_memcpy(fb, params, min(LED_COLS * 2, len));
+	tmos_memcpy(stream_frame, params, min(sizeof(stream_frame), len));
+	if (mode == NORMAL)
+		tmos_memcpy((void *)fb, stream_frame, sizeof(stream_frame));
 	return 0;
 }
 
@@ -495,6 +505,7 @@ static void disp_bat_stt(int bat_percent, int col, int row)
 	}
 }
 
+#if BADGE_CLOCK || BADGE_SPLASH
 static void fb_putchar(char c, int col, int row)
 {
 	for (int i=0; i < 6; i++) {
@@ -512,6 +523,7 @@ static void fb_puts(char *s, int len, int col, int row)
 		s++;
 	}
 }
+#endif
 
 static void fb_putchar_small(char c, int col, int row)
 {
@@ -544,6 +556,7 @@ void security_display(uint32_t key)
     fb_puts_small(digits, 6, 10, 6);
 }
 
+#if BADGE_CLOCK
 // The BLE stack runs on the RTC, setting it drops the connection. So the RTC is
 // left alone and the time of day is kept as an offset to it.
 static uint32_t clock_offset;
@@ -560,11 +573,14 @@ void clock_sync(uint8_t hour, uint8_t minute, uint8_t second)
     uint32_t now = (hour * 3600UL + minute * 60UL + second) % 86400;
     clock_offset = (now + 86400 - rtc_seconds()) % 86400;
 }
+#endif
 
 #ifdef OTA_ENABLED
 void disp_ota_progress(uint8_t percent)
 {
 	if (!ota_display_active) {
+		main_menu_visible = false;
+		mode = DOWNLOAD;
 		stop_all_animation();
 		ota_display_active = 1;
 	}
@@ -590,7 +606,8 @@ void disp_ota_cancel(void)
 }
 #endif // OTA_ENABLED
 
-static void disp_clock()
+#if BADGE_CLOCK
+static void disp_clock(void)
 {
     uint32_t t = (rtc_seconds() + clock_offset) % 86400;
     uint16_t hour = t / 3600, minute = t % 3600 / 60;
@@ -606,8 +623,40 @@ static void disp_clock()
 
     fb_puts(buf, 5, 2, 2);
 }
+#endif
 
-static void disp_menu()
+static void menu_power_off(void)
+{
+    mode = POWER_OFF;
+    menu_idle_stop();
+    stop_all_animation(); // blank the display right away
+    // Both keys switch the badge on again, so shutting down while one is
+    // held lets its bounce on release do just that. The pin of KEY1 was
+    // found by the firmware, do not rely on it being released
+    for (int i = 0; isPressed(BOOT_KEY) || (isPressed(LEARNED_KEY) && i < 500); i++)
+        DelayMs(10);
+    DelayMs(50);
+    switch_off();
+}
+
+// Keep each label with its action so removing an entry cannot misroute a button.
+static const struct {
+    const char *label;
+    void (*select)(void);
+} menu_items[] = {
+    { "PLAY", enter_play },
+    { "BLUETOOTH", enter_bluetooth_menu },
+#if BADGE_CLOCK
+    { "CLOCK", enter_clock_submenu },
+#endif
+#if BADGE_GAMES
+    { "GAMES", enter_games_submenu },
+#endif
+    { "POWER OFF", menu_power_off },
+};
+enum { MENU_ITEMS_COUNT = sizeof(menu_items) / sizeof(menu_items[0]) };
+
+static void draw_menu(void)
 {
     memset(fb, 0, sizeof(fb));
 
@@ -618,16 +667,24 @@ static void disp_menu()
     // top item
     if (menu_cursor == item0)
         fb_putchar_small('>', 0, 0);
-    fb_puts_small((char *)menu_labels[item0],
-                  strlen(menu_labels[item0]), 4, 0);
+    fb_puts_small((char *)menu_items[item0].label,
+                  strlen(menu_items[item0].label), 4, 0);
+    if (menu_items[item0].select == enter_play && streaming_enabled)
+        fb_puts_small("LIVE", 4, 24, 0);
 
     // bottom item
     if (item1 < MENU_ITEMS_COUNT) {
         if (menu_cursor == item1)
             fb_putchar_small('>', 0, 6);
-        fb_puts_small((char *)menu_labels[item1],
-                      strlen(menu_labels[item1]), 4, 6);
+        fb_puts_small((char *)menu_items[item1].label,
+                      strlen(menu_items[item1].label), 4, 6);
     }
+}
+
+static void disp_menu(void)
+{
+    main_menu_visible = true;
+    draw_menu();
     menu_idle_start();
 }
 
@@ -643,39 +700,14 @@ static void menu_down(){
 	disp_menu();
 }
 
-static void menu_select(){
-    switch (menu_cursor) {
-        case MENU_IDX_ANIMATION:
-            mode = NORMAL;
-            btn_onOnePress(KEY1, NULL);
-            btn_onOnePress(KEY2, bm_transition);
-            mode_setup_normal();
-            break;
-        case MENU_IDX_BLE:
-            enter_bluetooth_menu();
-            break;
-        case MENU_IDX_CLOCK:
-            enter_clock_submenu();
-            break;
-        case MENU_IDX_GAMES:
-            enter_games_submenu();
-            break;
-        case MENU_IDX_OFF:
-            mode = POWER_OFF;
-            menu_idle_stop();
-            stop_all_animation(); // blank the display right away
-            // Both keys switch the badge on again, so shutting down while one is
-            // held lets its bounce on release do just that. The pin of KEY1 was
-            // found by the firmware, do not rely on it being released
-            for (int i = 0; isPressed(BOOT_KEY) || (isPressed(LEARNED_KEY) && i < 500); i++)
-                DelayMs(10);
-            DelayMs(50);
-            switch_off();
-            break;
-    }
+static void menu_select(void)
+{
+    main_menu_visible = false;
+    menu_items[menu_cursor].select();
 }
 
-static void disp_stopwatch()
+#if BADGE_CLOCK
+static void disp_stopwatch(void)
 {
     uint32_t cs = sw_centiseconds;
     uint32_t minutes = cs / 6000;
@@ -747,7 +779,6 @@ static void clock_submenu_select()
     menu_idle_stop();
     if (clock_submenu_sel == 0) {
         // Enter Time mode
-        clock_active = 1;
         tmos_start_reload_task(common_taskid, CLOCK_TICK, 1000000 / 625);
         btn_onOnePress(KEY1, NULL);
         btn_onOnePress(KEY2, NULL);
@@ -764,6 +795,7 @@ static void clock_submenu_select()
         btn_onLongPress(KEY2, sw_back);
     }
 }
+#endif
 
 // The top row is live state. The bottom row is the selected action.
 enum { BT_DROP, BT_PAIR, BT_SECURITY, BT_FORGET, BT_BACK, BT_ITEMS };
@@ -857,8 +889,8 @@ static void bt_result_back(void) { enter_bluetooth_menu(); }
 
 void security_message(const char *text)
 {
-    streaming_enabled = 0;
     return_to_menu();
+    main_menu_visible = false;
     bt_rows(text, "BLUETOOTH", 1);
     btn_onOnePress(KEY1, return_to_menu);
     btn_onOnePress(KEY2, return_to_menu);
@@ -939,9 +971,9 @@ static void enter_bluetooth_menu(void)
     tmos_start_reload_task(common_taskid, BT_REFRESH, 800);
 }
 
-static void enter_clock_submenu()
+#if BADGE_CLOCK
+static void enter_clock_submenu(void)
 {
-    clock_active = 0;
     tmos_stop_task(common_taskid, CLOCK_TICK);
     stop_all_animation();
     clock_submenu_sel = 0;
@@ -960,7 +992,9 @@ static void enter_clock_submenu()
 
     disp_clock_submenu();
 }
+#endif
 
+#if BADGE_GAMES
 // Games submenu: 0 = Snake, 1 = Flappy, 2 = Pong
 #define GAMES_COUNT 3
 static int games_submenu_sel = 0;
@@ -1031,6 +1065,7 @@ static void enter_games_submenu(void)
 
     disp_games_submenu();
 }
+#endif
 
 void return_to_menu()
 {
@@ -1041,10 +1076,7 @@ void return_to_menu()
     }
     games_stop();
     stop_all_animation();
-    tmos_stop_task(common_taskid, CLOCK_TICK);
-    tmos_stop_task(common_taskid, STOPWATCH_TICK);
-    sw_state = SW_STOPPED;
-    clock_active = 0;
+    clock_stop();
 
     mode = MENU;
     btn_onOnePress(KEY1, menu_up);
@@ -1083,10 +1115,12 @@ static void disp_charging()
 		// always-on: show the level once and start, even on the charger
 		if (charging_status() && !badge_cfg.ble_always_on) {
 			disp_bat_stt(blink ? percent : 0, 2, 2);
+#if BADGE_SPLASH
 			if (ani_xbm_next_frame(&fabm_xbm, fb, 16, 0) == 0) {
 				fb_puts(VERSION_ABBR, sizeof(VERSION_ABBR), 16, 2);
 				fb_putchar(' ', 40, 2);
 			}
+#endif
 #ifdef OTA_ENABLED
 			elapsed_ms += 500;
 #endif
@@ -1107,33 +1141,39 @@ void clean_bmlist()
 		bmlist_drop(curr_bm->next);
 }
 
-void reload_bmlist()
+static void reload_bmlist(void)
 {
 	clean_bmlist();
 	load_bmlist();
 }
 
-static void mode_setup_normal()
+static void enter_play(void)
 {
-    bt_stop();
+	main_menu_visible = false;
+	mode = NORMAL;
+	bt_stop();
 	menu_idle_stop();
-	menu_cursor = MENU_IDX_ANIMATION; // holding the key again leads back here
+	menu_cursor = 0; // Play
+	games_stop();
+	clock_stop();
+	btn_onLongPress(KEY2, return_to_menu);
+#if HW_KEY_COUNT == 4
+	auxbtn_onOnePress(KEY3, return_to_menu);
+	auxbtn_onOnePress(KEY4, return_to_menu);
+#endif
+	if (streaming_enabled) {
+		stop_all_animation();
+		btn_onOnePress(KEY1, return_to_menu);
+		btn_onOnePress(KEY2, return_to_menu);
+		btn_onLongPress(KEY1, return_to_menu);
+		tmos_memcpy((void *)fb, stream_frame, sizeof(stream_frame));
+		return;
+	}
+	btn_onOnePress(KEY1, NULL);
 	btn_onOnePress(KEY2, bm_transition);
 	btn_onLongPress(KEY1, NULL);
-	btn_onLongPress(KEY2, return_to_menu);
 	reload_bmlist();
 	start_normal_animation();
-}
-
-static void enter_animation_mode()
-{
-	mode = NORMAL;
-	streaming_enabled = 0;
-	games_stop();
-	tmos_stop_task(common_taskid, CLOCK_TICK);
-	tmos_stop_task(common_taskid, STOPWATCH_TICK);
-	btn_onOnePress(KEY1, NULL);
-	mode_setup_normal();
 }
 
 static void key1_found(uint8_t pin, uint8_t high)
@@ -1142,6 +1182,13 @@ static void key1_found(uint8_t pin, uint8_t high)
 	badge_cfg.key1_high = high;
 	cfg_writeflash_def(&badge_cfg);
 
+	// The first press on a new board learns the pin instead of sending a tap.
+	if (streaming_enabled) {
+		if (mode == NORMAL)
+			return_to_menu();
+		return;
+	}
+	main_menu_visible = false;
 	stop_all_animation();
 	fb_puts_small("KEY1 OK", 7, 8, 3);
 	if (badge_cfg.ble_always_on)
@@ -1150,6 +1197,7 @@ static void key1_found(uint8_t pin, uint8_t high)
 
 static void disp_ble_off()
 {
+    main_menu_visible = false;
     memset(fb, 0, sizeof(fb));
     fb_puts_small("BLUETOOTH", 9, 4, 0);
     fb_puts_small("OFF", 3, 4, 6);
@@ -1192,10 +1240,7 @@ void handle_after_rx()
     if (badge_cfg.reset_rx) {
         SYS_ResetExecute();
     } else {
-        tmos_stop_task(common_taskid, CLOCK_TICK);
-        tmos_stop_task(common_taskid, STOPWATCH_TICK);
-        sw_state = SW_STOPPED;
-        clock_active = 0;
+        clock_stop();
         stop_all_animation();
         if (badge_cfg.ble_always_on) {
             // stay reachable and show what was received
@@ -1256,16 +1301,19 @@ int main()
 		ota_confirmed = 1;
 	}
 #endif
+#if BADGE_SPLASH
 	xbm_t spl = {
 		.bits = badge_cfg.splash_bm_bits,
 		.w = badge_cfg.splash_bm_w,
 		.h = badge_cfg.splash_bm_h,
 		.fh = badge_cfg.splash_bm_fh,
 	};
-	play_splash(&spl, 0, 0, badge_cfg.splash_speedT);
+	while (ani_xbm_scrollup_pad(&spl, 11, 11, 11, (uint16_t *)fb, 0, 0) != 0)
+		DelayMs(badge_cfg.splash_speedT);
+#endif
 
 	if (!badge_cfg.ble_always_on)
-		load_bmlist(); // otherwise enter_animation_mode() does it below
+		load_bmlist(); // otherwise enter_play() does it below
 
 	ble_setup();
 
@@ -1275,13 +1323,16 @@ int main()
 #if HW_KEY_COUNT == 4
 	auxbtn_init_task();
 #endif
+
+#if BADGE_GAMES
 	game_init();
 	flappy_init();
 	pong_init();
+#endif
 	stop_all_animation();
 
 	if (badge_cfg.ble_always_on) {
-		enter_animation_mode();
+		enter_play();
 	} else {
 		mode = MENU;
 		disp_menu();
