@@ -43,6 +43,7 @@ def preview(program):
     right = '000' * 43 + '400'
     commands = ['500 0 9 -1 ' + left, '500 0 9 -1 ' + (left + right) * 14,
                 '500 0 9 -1 ' + '800' * 44, '500 0 -1 -1', '500 0 4 -1 ' + 'X' * 213]
+    commands.extend(f'500 0 {effect} -1 TEST' for effect in range(9))
     output = subprocess.run([program, 'preview'], input='\n'.join(commands) + '\n',
                             text=True, capture_output=True, timeout=10, check=True)
     frames = [line.split() for line in output.stdout.splitlines()]
@@ -53,6 +54,8 @@ def preview(program):
         assert data[:6] == b'wang\0\0' and data[8] == mode
         assert int.from_bytes(data[16:18], 'big') == chunks
         assert len(data) % 16 == 0 and not any(data[64+chunks*11:])
+    for effect, frame in enumerate(frames[5:]):
+        assert bytes.fromhex(frame[6])[8] == (0x44 if effect == 4 else 0x70 | effect)
     raw = bytes.fromhex(frames[1][6])[64:]
     assert raw[0] == 128 and raw[10*11+10] == 1
     print(program, 'preview packets passed')

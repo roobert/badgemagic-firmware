@@ -53,8 +53,8 @@ static int upload(const char *text, int animation)
 	message_start(&m);
 	for (int i = 0; i < slots; i++) {
 		message_add(&m, animation, columns + i * (n / slots), n / slots);
-		if (image && animation == ANIMATION)
-			m.data[8 + i] = (7 << 4) | ANIMATION;
+		if (animation != FIXED)
+			m.data[8 + i] = (7 << 4) | animation;
 	}
 	data_legacy_t *header = (data_legacy_t *)m.data;
 	time_t t = time(NULL);
